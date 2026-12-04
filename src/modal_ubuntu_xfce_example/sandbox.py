@@ -1,0 +1,131 @@
+"""
+Sandbox lifecycle: create, find, run commands in, snapshot and tear down the
+AoM sandbox. The CLI (cli.py) is a thin layer over these functions.
+"""
+import secrets
+import sys
+import time
+
+import modal
+import modal.exception
+
+from . import config
+from .images import build_image
+
+
+def get_app() -> modal.App:
+    return modal.App.lookup(config.APP_NAME, create_if_missing=True)
+
+
+def state() -> modal.Dict:
+    """Small persistent store: last snapshot image id and the desktop password."""
+    return modal.Dict.from_name(config.STATE_DICT, create_if_missing=True)
+
+
+def create(gpu: str = config.GPU, restore: bool = False) -> tuple[modal.Sandbox, str]:
+    """Start the sandbox. With restore=True, copy the last Steam snapshot in
+    (Steam client, login, Proton prefix) before Steam starts."""
+    snapshot = None
+    if restore:
+        image_id = state().get("snapshot_image_id")
+        if not image_id:
+            sys.exit("No snapshot saved yet: run `aom snapshot` after setting things up once.")
+        snapshot = modal.Image.from_id(image_id)
+
+    password = secrets.token_urlsafe(12)
+    env = dict(config.SANDBOX_ENV, AOM_RESTORE="1" if restore else "0")
+    with modal.enable_output():
+        sb = modal.Sandbox.create(
+            "bash", f"{config.GUEST_DIR}/prepare.sh",
+            app=get_app(),
+            name=config.SANDBOX_NAME,
+            tags=config.TAGS,
+            image=build_image(),
+            gpu=gpu,
+            cpu=config.CPU,
+            memory=config.MEMORY_MB,
+            env=env,
+            secrets=[modal.Secret.from_dict({"CUSTOM_USER": "player", "PASSWORD": password})],
+            volumes={"/data": modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True, version=2)},
+            encrypted_ports=[config.HTTP_PORT],
+            timeout=config.TIMEOUT_S,
+            readiness_probe=modal.Probe.with_tcp(config.HTTP_PORT),
+        )
+    state()["password"] = password
+    if snapshot is not None:
+        restore_steam(sb, snapshot)
+    return sb, password
+
+
+def connect() -> modal.Sandbox:
+    """Find the running AoM sandbox."""
+    try:
+        return modal.Sandbox.from_name(config.APP_NAME, config.SANDBOX_NAME)
+    except modal.exception.NotFoundError:
+        pass
+    found = list(modal.Sandbox.list(app_id=get_app().app_id, tags=config.TAGS))
+    if not found:
+        sys.exit("No AoM sandbox is running: start one with `aom up`.")
+    return found[0]
+
+
+def run(sb: modal.Sandbox, *argv: str, env: dict | None = None, echo: bool = True) -> tuple[int, str]:
+    """Run a command (as root) and return (exit code, stdout + stderr). Pass argv
+    as a list so nothing goes through an extra layer of shell quoting."""
+    p = sb.exec(*argv, env=env)
+    out = []
+    for line in p.stdout:
+        out.append(line)
+        if echo:
+            print(line, end="", flush=True)
+    err = p.stderr.read()
+    if err and echo:
+        print(err, end="", file=sys.stderr, flush=True)
+    return p.wait(), "".join(out) + err
+
+
+def guest(sb: modal.Sandbox, script: str, *args: str, echo: bool = True) -> tuple[int, str]:
+    """Run one of the guest/ scripts (or Python helpers) inside the sandbox."""
+    path = f"{config.GUEST_DIR}/{script}"
+    interpreter = "python3" if script.endswith(".py") else "bash"
+    return run(sb, interpreter, path, *args, echo=echo)
+
+
+def restore_steam(sb: modal.Sandbox, snapshot: modal.Image) -> None:
+    # prepare.sh creates /tmp/aom/hold-steam first thing; wait for it so we don't
+    # clear restore-pending before prepare.sh has set it.
+    for _ in range(120):
+        if run(sb, "test", "-e", "/tmp/aom/hold-steam", echo=False)[0] == 0:
+            break
+        time.sleep(1)
+    print("Restoring Steam from snapshot...")
+    sb.mount_image(config.SNAPSHOT_MOUNT, snapshot)
+    code, _ = run(sb, "bash", "-c",
+                  f"cp -a {config.SNAPSHOT_MOUNT}/. {config.STEAM_DIR}/ && "
+                  "chown -R 1000:1000 /config/.local && rm -f /tmp/aom/restore-pending")
+    if code != 0:
+        print("warning: restore failed; continuing with a fresh Steam install", file=sys.stderr)
+        run(sb, "rm", "-f", "/tmp/aom/restore-pending", echo=False)
+
+
+def snapshot(sb: modal.Sandbox) -> str:
+    """Save the Steam folder (client, login, config, Proton prefix) as an Image.
+    The game itself lives in /games, outside the folder, so it isn't included.
+    The snapshot contains your Steam login: treat it like a credential."""
+    guest(sb, "steam_stop.sh")
+    try:
+        image = sb.snapshot_directory(config.STEAM_DIR, timeout=900)
+    finally:
+        guest(sb, "steam_start.sh")
+    s = state()
+    s["snapshot_image_id"] = image.object_id
+    s["snapshot_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    return image.object_id
+
+
+def teardown(sb: modal.Sandbox) -> None:
+    try:
+        run(sb, "sync", "/data", echo=False)
+    except Exception as e:  # best effort
+        print(f"volume sync skipped: {e}", file=sys.stderr)
+    sb.terminate()

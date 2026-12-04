@@ -1,0 +1,24 @@
+[project]
+name = "modal-ubuntu-xfce-example"
+version = "0.1.0"
+description = "Age of Mythology: Retold in a Modal GPU sandbox, streamed to the browser"
+readme = "README.md"
+authors = [
+    { name = "Rafael Pierre", email = "rafael@modal.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "modal>=1.6.4",
+]
+
+[project.scripts]
+aom = "modal_ubuntu_xfce_example.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+local = [
+    "modal>=1.6.4",
+]

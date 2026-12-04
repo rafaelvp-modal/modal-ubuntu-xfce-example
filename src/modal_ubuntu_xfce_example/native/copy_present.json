@@ -1,0 +1,13 @@
+{
+    "file_format_version": "1.2.0",
+    "layer": {
+        "name": "VK_LAYER_MODAL_copy_present",
+        "type": "GLOBAL",
+        "library_path": "/opt/copy_present.so",
+        "api_version": "1.4.309",
+        "implementation_version": "1",
+        "description": "Present through a CPU copy to X11 (gVisor: NVIDIA cannot create X11 swapchains)",
+        "enable_environment": { "COPY_PRESENT": "1" },
+        "disable_environment": { "COPY_PRESENT_DISABLE": "1" }
+    }
+}
