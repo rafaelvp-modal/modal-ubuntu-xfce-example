@@ -17,15 +17,16 @@ First time:
 
 1. Open the URL and sign in to Steam.
 2. `uv run aom setup` maps the game to GE-Proton and sets its launch options.
-3. Press Play in Steam. The game's first launch creates its Wine prefix; the
-   fixed-size virtual desktop applies from the second launch.
+3. Press Play in Steam. Before the first launch Steam sets up the game's Wine
+   prefix, which takes a minute or two.
 4. `uv run aom snapshot` saves the Steam folder (client, login, prefix) as a
    Modal Image. It contains your Steam login, so treat it like a credential.
+   Take it after the game has launched once, so it includes the prefix.
 
 After that: `uv run aom up --restore`.
 
 Other commands: `aom url`, `aom sh 'CMD'`, `aom exec -- PROG ARGS`,
-`aom put/get`, `aom screenshot`, `aom logs [steam|prepare|game|svc-...]`,
+`aom put/get`, `aom screenshot`, `aom logs [steam|prepare|save-game|game|svc-...]`,
 `aom diag`, `aom down`. `AOM_GPU=L4 uv run aom up` picks another GPU
 (it needs NVENC: not A100/H100/B200).
 
@@ -35,7 +36,14 @@ or to fullscreen. The game launches at the desktop size and can't follow a
 resize while it runs.
 
 The game comes from the `aom-steam-library` Volume (`/data/aomrt_game.tar`)
-and is unpacked to local disk at startup.
+and is unpacked to local disk at startup, with Steam's manifest for that build
+(`/data/appmanifest_1934680.acf`) so Steam knows what's installed. Game updates
+land on local disk only: after Steam updates the game, quit it and run
+`uv run aom save-game` to write the game and its manifest back to the Volume.
+
+On a Mac, right-click needs a secondary click turned on in macOS (Magic Mouse:
+System Settings → Mouse → Secondary click → Click Right Side). Otherwise the
+browser sends a left-click.
 
 ## Layout
 
@@ -58,13 +66,17 @@ src/modal_ubuntu_xfce_example/
 | `guest/mini_s6.py` | s6-overlay's `/init` must be PID 1, which it can't be in a sandbox |
 | `native/trapfix.c` | Signal frames report trap number and error code as 0; no syscall user dispatch (emulated with seccomp) |
 | `native/pipefix.c` | Packet-mode pipes (`pipe2(O_DIRECT)`) are rejected |
-| `native/reaper64.c` | Steam's `reaper` launcher is 32-bit; gVisor can't run 32-bit binaries |
+| `native/reaper64.c` | Steam's `reaper` launcher is 32-bit; gVisor can't run 32-bit binaries. Steam restores its own at every start, so `guest/steam_start.sh` swaps it back after login |
 | `native/copy_present.c` | NVIDIA Vulkan can't create X11 swapchains (no DRI3, no `/dev/dri`); presents via a CPU copy |
-| Wine virtual desktop (`guest/aom_launch.sh`) | Selkies' screen modes crash Wine's monitor DPI code |
+| Wine virtual desktop (`guest/aom_launch.sh`) | Selkies' screen modes crash Wine's monitor DPI code; the desktop is sized to the screen at each launch |
+| Fixed desktop size (`config.py`) | A running game can't follow a screen resize, and live resizes upset Wine |
+| `trapfix` etc. for all of Steam (`guest/steam_start.sh`) | Steam runs Proton itself (prefix setup, install scripts), outside the game's launch options |
+| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` spins forever and blocks Play; it only registers a URL handler, firewall rules and Xbox-invite keys, so it's ended and the game launches |
 | GE-Proton on the host | Steam's runtime container needs namespaces |
 | `PROTON_NO_FSYNC=1` | No `futex_waitv` |
 
 ## Known issues
 
-- Right-click move orders don't move units (the unit acknowledges the order).
-- Steam restores its 32-bit `reaper` at every start; `guest/steam_start.sh` swaps it back after login.
+- Frame rate at the default 2580x1080 hasn't been measured (every frame is
+  copied through the CPU; it ran ~35-40 fps at 1600x900). Lower
+  `AOM_RESOLUTION` if it feels slow.
