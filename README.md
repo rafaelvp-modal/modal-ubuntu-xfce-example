@@ -30,6 +30,16 @@ Other commands: `aom url`, `aom sh 'CMD'`, `aom exec -- PROG ARGS`,
 `aom diag`, `aom down`. `AOM_GPU=L4 uv run aom up` picks another GPU
 (it needs NVENC: not A100/H100/B200).
 
+Every click and frame makes a round trip to the sandbox, so it runs in Modal's
+`eu` region by default. Pick the region nearest you with `AOM_REGION=us-east
+uv run aom up` (or `uk`, `us`, ...), or `AOM_REGION=any` to let Modal choose:
+cheaper and more GPUs to pick from, but possibly on another continent.
+
+The stream is set up for a game rather than a desktop (`config.py`): Selkies'
+Turbo mode, constant bitrate starting at 20 Mbps, and at most ~0.5 s of frames
+queued for a slow connection. The browser sidebar can still change bitrate and
+mode.
+
 The desktop has a fixed size (default 2580x1080, 21:9; `AOM_RESOLUTION=WxH
 uv run aom up` changes it), and the browser scales the stream to its window
 or to fullscreen. The game launches at the desktop size and can't follow a
