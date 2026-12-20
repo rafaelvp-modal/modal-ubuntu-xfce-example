@@ -26,7 +26,7 @@ First time:
 After that: `uv run aom up --restore`.
 
 Other commands: `aom url`, `aom sh 'CMD'`, `aom exec -- PROG ARGS`,
-`aom put/get`, `aom screenshot`, `aom logs [steam|prepare|save-game|game|svc-...]`,
+`aom put/get`, `aom screenshot`, `aom logs [steam|prepare|save-game|game|present|svc-...]`,
 `aom diag`, `aom down`. `AOM_GPU=L4 uv run aom up` picks another GPU
 (it needs NVENC: not A100/H100/B200).
 
@@ -36,9 +36,21 @@ uv run aom up` (or `uk`, `us`, ...), or `AOM_REGION=any` to let Modal choose:
 cheaper and more GPUs to pick from, but possibly on another continent.
 
 The stream is set up for a game rather than a desktop (`config.py`): Selkies'
-Turbo mode, constant bitrate starting at 20 Mbps, and at most ~0.5 s of frames
-queued for a slow connection. The browser sidebar can still change bitrate and
-mode.
+Turbo mode, constant bitrate starting at 20 Mbps, full-resolution colour
+(4:4:4), and at most ~0.5 s of frames queued for a slow connection. The browser
+sidebar can still change bitrate and mode.
+
+`aom logs present` shows how fast the game draws, one line a second:
+
+```
+13:00:39 2584x1080 fps 58.2 | game avg 13.4 max 31.0 ms | present avg 2.8 max 5.3 ms (gpu wait 0.7, copy 1.1, x 1.1)
+```
+
+`game` is the time the game spends on each frame itself (simulation and
+rendering commands); `present` is the time `copy_present` holds it to get the
+frame to the screen: waiting for the GPU to finish the frame, copying it to
+CPU memory and handing it to the X server. If fps drops and `game` grows, the
+game itself is the limit; if `present` grows, the copy is.
 
 The desktop has a fixed size (default 2580x1080, 21:9; `AOM_RESOLUTION=WxH
 uv run aom up` changes it), and the browser scales the stream to its window
@@ -87,6 +99,7 @@ src/modal_ubuntu_xfce_example/
 
 ## Known issues
 
-- Frame rate at the default 2580x1080 hasn't been measured (every frame is
-  copied through the CPU; it ran ~35-40 fps at 1600x900). Lower
-  `AOM_RESOLUTION` if it feels slow.
+- Frame rate drops in big battles. `aom logs present` shows whether the game
+  or the frame copy is the limit. Getting a frame to the screen costs about
+  2.8 ms at 2580x1080 (measured with `vkcube`), out of 16.7 ms per frame at
+  60 fps.

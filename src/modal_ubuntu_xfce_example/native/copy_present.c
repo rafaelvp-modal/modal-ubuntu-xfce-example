@@ -15,6 +15,10 @@
  * through to the driver.
  *
  * Enable: COPY_PRESENT=1 (see copy_present.json). Debug: COPY_PRESENT_DEBUG=1.
+ * Stats:  once a second, one line per swapchain to COPY_PRESENT_STATS (default
+ *         /tmp/aom/present.log; COPY_PRESENT_STATS=0 turns it off): frames per
+ *         second, time the game spent between presents, and time inside present
+ *         split into GPU wait, CPU copy and X upload.
  * Build:  gcc -O2 -shared -fPIC -o copy_present.so copy_present.c -lX11 -lXext -lpthread
  */
 #define _GNU_SOURCE
@@ -27,6 +31,7 @@
 #include <string.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
+#include <time.h>
 
 #define VK_USE_PLATFORM_XLIB_KHR
 #include <vulkan/vulkan.h>
@@ -45,6 +50,57 @@ typedef struct {
 } XcbSurfaceCreateInfo;
 
 static int debug;
+
+/* ------------------------------------------------------------------ stats */
+
+static FILE *g_stats; /* NULL: stats off */
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
+/* Sums over the current one-second window. */
+struct stats {
+    double start, last_end;     /* window start; end of the previous present */
+    uint32_t n;                 /* presents in the window */
+    double game, game_max;      /* between presents: the game's own frame work */
+    double wait, copy, x;       /* inside present: GPU wait, CPU copy, X upload */
+    double total, total_max;    /* whole present */
+};
+
+static void stats_frame(struct stats *st, uint32_t w, uint32_t h, double t0, double t1, double t2, double t3) {
+    if (!g_stats) return;
+    if (st->n == 0 && st->start == 0) st->start = t0;
+    if (st->last_end > 0) {
+        double g = t0 - st->last_end;
+        st->game += g;
+        if (g > st->game_max) st->game_max = g;
+    }
+    st->last_end = t3;
+    st->n++;
+    st->wait += t1 - t0;
+    st->copy += t2 - t1;
+    st->x += t3 - t2;
+    st->total += t3 - t0;
+    if (t3 - t0 > st->total_max) st->total_max = t3 - t0;
+    double span = t3 - st->start;
+    if (span < 1000) return;
+    double n = st->n;
+    time_t wall = time(NULL);
+    struct tm tm;
+    localtime_r(&wall, &tm);
+    fprintf(g_stats,
+            "%02d:%02d:%02d %ux%u fps %.1f | game avg %.1f max %.1f ms | present avg %.1f max %.1f ms "
+            "(gpu wait %.1f, copy %.1f, x %.1f)\n",
+            tm.tm_hour, tm.tm_min, tm.tm_sec, w, h, n * 1000 / span, st->game / n, st->game_max,
+            st->total / n, st->total_max, st->wait / n, st->copy / n, st->x / n);
+    double last_end = st->last_end;
+    memset(st, 0, sizeof *st);
+    st->start = t3;
+    st->last_end = last_end;
+}
 #define DBG(...) do { if (debug) fprintf(stderr, "copy_present: " __VA_ARGS__); } while (0)
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -523,6 +579,7 @@ struct swapchain {
     XShmSegmentInfo shm;
     int use_shm;
     uint64_t frames;
+    struct stats st;
 };
 static struct swapchain *g_swapchains;
 
@@ -838,6 +895,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL AcquireNextImage2KHR(VkDevice device, cons
 static VkResult present_one(struct swapchain *s, uint32_t index, const VkPresentInfoKHR *pi, int with_waits) {
     struct dev *d = s->d;
     VkDevice dv = d->device;
+    double t0 = now_ms();
     VkPipelineStageFlags *stages = NULL;
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
     if (with_waits && pi->waitSemaphoreCount) {
@@ -857,6 +915,7 @@ static VkResult present_one(struct swapchain *s, uint32_t index, const VkPresent
     r = d->WaitForFences(dv, 1, &s->fence, VK_TRUE, UINT64_MAX);
     d->ResetFences(dv, 1, &s->fence);
     if (r != VK_SUCCESS) return r;
+    double t1 = now_ms();
     if (!s->bmem_coherent) {
         VkMappedMemoryRange mr = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, s->bmem, 0, VK_WHOLE_SIZE};
         d->InvalidateMappedMemoryRanges(dv, 1, &mr);
@@ -874,9 +933,11 @@ static VkResult present_one(struct swapchain *s, uint32_t index, const VkPresent
         for (uint32_t y = 0; y < s->h; y++)
             memcpy(s->xi->data + (size_t)y * s->xi->bytes_per_line, (char *)s->map + y * row, row);
     }
+    double t2 = now_ms();
     if (s->use_shm) XShmPutImage(s->dpy, s->window, s->gc, s->xi, 0, 0, 0, 0, s->w, s->h, False);
     else XPutImage(s->dpy, s->window, s->gc, s->xi, 0, 0, 0, 0, s->w, s->h);
     XSync(s->dpy, False); /* the server must finish reading before we overwrite the image */
+    stats_frame(&s->st, s->w, s->h, t0, t1, t2, now_ms());
     if (debug && s->frames >= 60 && s->frames % 60 == 0) {
         pthread_mutex_lock(&g_err_lock);
         int (*prev)(Display *, XErrorEvent *) = XSetErrorHandler(probe_error_handler);
@@ -1068,5 +1129,11 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkN
 
 __attribute__((constructor)) static void init(void) {
     debug = getenv("COPY_PRESENT_DEBUG") != NULL;
+    const char *sp = getenv("COPY_PRESENT_STATS");
+    if (!sp || !*sp) sp = "/tmp/aom/present.log";
+    if (strcmp(sp, "0") != 0) {
+        g_stats = fopen(sp, "a");
+        if (g_stats) setvbuf(g_stats, NULL, _IOLBF, 0);
+    }
     XInitThreads();
 }

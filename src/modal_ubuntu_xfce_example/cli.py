@@ -46,6 +46,7 @@ LOGS = {
     "steam": "/tmp/aom/steam.log",
     "prepare": "/tmp/aom/prepare.log",
     "save-game": "/tmp/aom/save-game.log",
+    "present": "/tmp/aom/present.log",  # copy_present: game fps and per-frame timings
     "steam-console": f"{config.STEAM_DIR}/logs/console-linux.txt",
     "game": f"{config.STEAM_DIR}/steamapps/compatdata/1934680/pfx/drive_c/users/steamuser/Games/"
             "Age of Mythology Retold/temp/Logs/MythLog.txt",

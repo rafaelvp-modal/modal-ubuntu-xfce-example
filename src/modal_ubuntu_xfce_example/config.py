@@ -60,4 +60,8 @@ SANDBOX_ENV = {
     # Frames queued for a slow client before dropping: 120 (2 s at 60 fps) by
     # default, which turns a network hiccup into lasting lag. 30 is ~0.5 s.
     "SELKIES_BACKPRESSURE_QUEUE_SIZE": "30",
+    # Full-resolution colour (4:4:4) instead of 4:2:0, which blurs small
+    # coloured detail and leaves colours flatter. NVENC encodes it; a browser
+    # that can't decode 4:4:4 is sent 4:2:0 instead.
+    "SELKIES_VIDEO_FULLCOLOR": "true",
 }
