@@ -43,14 +43,27 @@ sidebar can still change bitrate and mode.
 `aom logs present` shows how fast the game draws, one line a second:
 
 ```
-13:00:39 2584x1080 fps 58.2 | game avg 13.4 max 31.0 ms | present avg 2.8 max 5.3 ms (gpu wait 0.7, copy 1.1, x 1.1)
+17:42:03 2584x1080 fps 41.3 | game avg 24.2 max 32.2 ms | present avg 0.0 max 0.0 ms (gpu wait 8.3, copy 1.8, x 2.0) | latency avg 12.1 max 13.4 ms, shown 42, dropped 0 [async fifo]
 ```
 
 `game` is the time the game spends on each frame itself (simulation and
-rendering commands); `present` is the time `copy_present` holds it to get the
-frame to the screen: waiting for the GPU to finish the frame, copying it to
-CPU memory and handing it to the X server. If fps drops and `game` grows, the
-game itself is the limit; if `present` grows, the copy is.
+rendering commands); `present` is the time `copy_present` holds the game's
+thread. Then, per frame shown: waiting for the GPU to finish the frame and
+copy it to CPU memory (`gpu wait`), copying it into the X image (`copy`), and
+handing it to the X server (`x`); `latency` runs from the game's present to
+the frame on screen. If fps drops and `game` grows, the game itself is the
+limit; if `latency` (or, when synchronous, `present`) grows, the display path
+is.
+
+The present is asynchronous (`[async fifo]`): it only queues the copy, and a
+worker thread waits for the GPU and hands the frame to X, so `present` is about
+0 ms and the game's CPU work overlaps the GPU. `latency` is the time a frame
+takes to reach the screen, including any wait in the queue; it stays around
+12 ms in game. With the game's FIFO mode every frame is shown; MAILBOX skips
+stale ones (`dropped`), and `COPY_PRESENT_MODE=fifo|mailbox` overrides the
+game's choice. `COPY_PRESENT_ASYNC=0` (in `guest/aom_launch.sh`) goes back to
+the synchronous present (`[sync]`), where the game's thread waits for every
+frame to be shown. See [docs/display-layer.md](docs/display-layer.md).
 
 The desktop has a fixed size (default 2580x1080, 21:9; `AOM_RESOLUTION=WxH
 uv run aom up` changes it), and the browser scales the stream to its window
@@ -99,11 +112,11 @@ src/modal_ubuntu_xfce_example/
 
 ## Known issues
 
-- Frame rate drops in big battles. `aom logs present` shows whether the game
-  or the frame copy is the limit. Getting a frame to the screen costs about
-  2.8 ms at 2580x1080 (measured with `vkcube`), out of 16.7 ms per frame at
-  60 fps. In battles the present waits for the game's GPU work, and the game
-  drops to about 42 fps. [docs/display-layer.md](docs/display-layer.md)
-  describes the fix: a pipelined, zero-copy present.
+- Frame rate still drops in big battles, and there are occasional short
+  hitches. The present no longer holds the game's thread, so in those scenes
+  `game` is the limit (the game's own work and its D3D12 translation), not the
+  frame copy. Over a 50-minute session the median was 42 fps, and the display
+  path stayed at about 12 ms per frame. See
+  [docs/display-layer.md](docs/display-layer.md).
 - Setting shadow detail 4 and anti-aliasing 2 together ("mythical") can hang
   the game when the settings are applied. Raise them one at a time.

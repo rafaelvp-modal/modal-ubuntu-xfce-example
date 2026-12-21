@@ -7,6 +7,10 @@ export LD_PRELOAD="/opt/trapfix.so:/opt/pipefix.so${LD_PRELOAD:+:$LD_PRELOAD}"  
 export PROTON_NO_FSYNC=1      # no futex_waitv in gVisor
 export PROTON_USE_XALIA=0     # accessibility helper, not needed
 export COPY_PRESENT=1         # Vulkan layer: present via CPU copy (NVIDIA can't make X11 swapchains here)
+# The layer presents on a worker thread so the game's CPU work overlaps the GPU
+# (docs/display-layer.md). 0 = the synchronous present, the fallback if a frame
+# ever freezes. Optional COPY_PRESENT_MODE=fifo|mailbox.
+export COPY_PRESENT_ASYNC="${COPY_PRESENT_ASYNC:-1}"
 # export COPY_PRESENT_DEBUG=1 PROTON_LOG=1 PROTON_LOG_DIR=/tmp/aom
 
 # Run the game in a Wine virtual desktop the size of the X screen (so it fills

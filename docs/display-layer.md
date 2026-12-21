@@ -1,4 +1,4 @@
-# Next step for the display layer: a pipelined present
+# The display layer: a pipelined present
 
 The game draws through Vulkan, but the sandbox has no display GPU path: no
 `/dev/dri`, no DRI3, no NvFBC. `native/copy_present.c` is a Vulkan layer that
@@ -6,12 +6,46 @@ gives the game a swapchain of its own and shows each frame by copying it to
 the CPU and putting it into the X window with MIT-SHM. Selkies then captures
 the window and encodes it with NVENC.
 
-It works and holds 60 fps in most of the game. Big battles drop to about
-42 fps. The timing log (`aom logs present`) shows why.
+With a synchronous present it held 60 fps in most of the game, but big
+battles dropped to about 42 fps. The timing log (`aom logs present`) showed
+why, and the pipelined present below is the fix.
+
+## Status
+
+Steps 1, 2, 3 and 5 below are implemented and on by default
+(`COPY_PRESENT_ASYNC=0` in `guest/aom_launch.sh` restores the synchronous
+present). The swapchain's present mode is honoured too: FIFO shows every
+frame; MAILBOX/IMMEDIATE skip stale ones. Tested with `vkcube` at 2584x1080 on
+the A10G:
+
+| mode | presents/s | present (game thread) | latency |
+| --- | --- | --- | --- |
+| sync | ~330 | 2.9 ms | 2.9 ms |
+| async FIFO | ~460 | ~0.0 ms | ~6.5 ms (queue full: vkcube outruns the display) |
+| async MAILBOX | ~1100 (≈280 shown) | ~0.0 ms | ~4.3 ms |
+
+Swapchain recreation retires the old swapchain and stops its worker cleanly.
+
+In the game (async FIFO, a 50-minute session of normal play and big battles,
+about 3,000 one-second samples):
+
+| | sync (battle, before) | async (whole session) |
+| --- | --- | --- |
+| present on the game thread | 12.4 ms | ~0.0 ms |
+| display work per frame | 8.6 + 1.7 + 2.1 ms on the game thread | 8.3 + 1.6 + 1.9 ms on the worker |
+| latency to screen | 12.4 ms | 11.8 ms average, 0 frames dropped |
+| fps | 38–42 | median 42; 29% of seconds ≥ 50, 13% ≥ 58 |
+
+It played noticeably better. The remaining slow seconds (about 13% below
+30 fps) have `game` at 33–40 ms while the display side stays at 12 ms, so
+the game's own frame work is now the limit, not the copy. The two runs were
+different scenes, so this is not a same-scene before/after. Occasional
+single-frame hitches of 50–270 ms look like shader compiles or loading.
+Step 4, zero-copy, comes next; it saves the ~1.6 ms copy on the worker.
 
 ## What the log shows
 
-A heavy battle scene at 2584x1080 on an A10G:
+Before the change, a heavy battle scene at 2584x1080 on an A10G:
 
 ```
 fps 38.0 | game avg 14.0 max 64.6 ms | present avg 12.4 max 13.8 ms (gpu wait 8.6, copy 1.7, x 2.1)
@@ -26,9 +60,9 @@ fps 38.0 | game avg 14.0 max 64.6 ms | present avg 12.4 max 13.8 ms (gpu wait 8.
   - **copy**: `memcpy` from the staging buffer into the X shared-memory image;
   - **x**: `XShmPutImage` + `XSync`.
 
-Today `present_one` is fully synchronous. The game thread submits the copy,
-blocks until the GPU is done, copies the pixels, and waits for the X server.
-Only then does it return to the game. In a busy scene that adds about 12 ms
+The synchronous present (now `COPY_PRESENT_ASYNC=0`) does it all inline. The
+game thread submits the copy, blocks until the GPU is done, copies the pixels,
+and waits for the X server. Only then does it return to the game. In a busy scene that adds about 12 ms
 of game-thread time to every frame. The CPU and GPU then take turns working
 instead of overlapping: about 14 ms of game + 12 ms of present ≈ 26 ms, or
 roughly 38–42 fps.
