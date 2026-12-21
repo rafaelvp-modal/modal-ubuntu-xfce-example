@@ -102,4 +102,8 @@ src/modal_ubuntu_xfce_example/
 - Frame rate drops in big battles. `aom logs present` shows whether the game
   or the frame copy is the limit. Getting a frame to the screen costs about
   2.8 ms at 2580x1080 (measured with `vkcube`), out of 16.7 ms per frame at
-  60 fps.
+  60 fps. In battles the present waits for the game's GPU work, and the game
+  drops to about 42 fps. [docs/display-layer.md](docs/display-layer.md)
+  describes the fix: a pipelined, zero-copy present.
+- Setting shadow detail 4 and anti-aliasing 2 together ("mythical") can hang
+  the game when the settings are applied. Raise them one at a time.
