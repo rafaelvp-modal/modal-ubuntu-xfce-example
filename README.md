@@ -107,8 +107,6 @@ src/modal_ubuntu_xfce_example/
   cli.py        the `steambox` command
   native/       C sources built into the image
   guest/        scripts and helpers that run inside the sandbox
-  examples/     earlier stages: plain noVNC desktop, GPU check
-  experiments/  probes and dead ends, kept for the record
 ```
 
 ## What works around what

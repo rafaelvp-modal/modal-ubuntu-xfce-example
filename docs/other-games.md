@@ -51,6 +51,17 @@ Modal's VM runtime has a real kernel where `modify_ldt` works, but it rejects
 GPUs ("GPUs are not supported with the VM runtime", December 2026). If either
 changes, 32-bit games are worth another try.
 
+## What didn't work
+
+Dead ends from the first version. The probes and scripts are in git history,
+under `src/modal_ubuntu_xfce_example/experiments` up to commit `d1fbc72`.
+
+- **Plain Wine 11.22 instead of GE-Proton:** Age of Mythology: Retold stops at
+  a deliberate illegal instruction. It does the same on a real kernel (a VM
+  sandbox), so that is the Wine build, not gVisor. GE-Proton gets past it.
+- **The Windows Steam client under GE-Proton's Wine:** `steamwebhelper` recurses
+  until its stack overflows. The 64-bit Linux client works.
+
 ## Moving from the `aom` version
 
 This version has its own app, Volume (`steambox-games`) and state, so the `aom`
