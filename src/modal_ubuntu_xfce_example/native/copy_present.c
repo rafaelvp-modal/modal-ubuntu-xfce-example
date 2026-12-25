@@ -28,7 +28,7 @@
  *
  * Enable: COPY_PRESENT=1 (see copy_present.json). Debug: COPY_PRESENT_DEBUG=1.
  * Stats:  once a second, one line per swapchain to COPY_PRESENT_STATS (default
- *         /tmp/aom/present.log; COPY_PRESENT_STATS=0 turns it off): presents per
+ *         /tmp/steambox/present.log; COPY_PRESENT_STATS=0 turns it off): presents per
  *         second, the game's time between presents, the time present held the
  *         game's thread, then per frame shown: GPU wait, CPU copy, X upload,
  *         latency from present to on screen, and frames dropped (mailbox).
@@ -1372,7 +1372,7 @@ __attribute__((constructor)) static void init(void) {
     g_async = !as || !*as || strcmp(as, "0") != 0;  /* default on; 0 = synchronous */
     g_mode = getenv("COPY_PRESENT_MODE");
     const char *sp = getenv("COPY_PRESENT_STATS");
-    if (!sp || !*sp) sp = "/tmp/aom/present.log";
+    if (!sp || !*sp) sp = "/tmp/steambox/present.log";
     if (strcmp(sp, "0") != 0) {
         g_stats = fopen(sp, "a");
         if (g_stats) setvbuf(g_stats, NULL, _IOLBF, 0);

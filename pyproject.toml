@@ -1,7 +1,7 @@
 [project]
 name = "modal-ubuntu-xfce-example"
 version = "0.1.0"
-description = "Age of Mythology: Retold in a Modal GPU sandbox, streamed to the browser"
+description = "Steam games in a Modal GPU sandbox, streamed to the browser"
 readme = "README.md"
 authors = [
     { name = "Rafael Pierre", email = "rafael@modal.com" }
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-aom = "modal_ubuntu_xfce_example.cli:main"
+steambox = "modal_ubuntu_xfce_example.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

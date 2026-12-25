@@ -12,5 +12,5 @@ reference paths that have since moved, so they won't run unchanged.
 | `vm_ab.py`, `vm_plainwine_test.sh` | Same under a real kernel (VM sandbox) | Same stop → it's the Wine build, not gVisor |
 | `gvisor_proton_test.sh` | GE-Proton's Wine on gVisor | Gets past it; exits after ~15 s without Steam |
 | `steam_win.sh`, `steam_gvisor.sh`, `steam_proton.sh` | Windows Steam under Wine / GE Wine | steamwebhelper recursion crash under GE Wine; abandoned |
-| `linux_steam_proton_setup.sh` | First wiring of the 64-bit Linux client | Replaced by `guest/game_setup.sh` + `guest/prepare.sh` |
+| `linux_steam_proton_setup.sh` | First wiring of the 64-bit Linux client | Replaced by `guest/games.py` + `guest/prepare.sh` |
 | `gpu_selkies_steam.py`, `sbx_exec.py` | The original launcher and exec helper | Replaced by `cli.py` / `sandbox.py` |

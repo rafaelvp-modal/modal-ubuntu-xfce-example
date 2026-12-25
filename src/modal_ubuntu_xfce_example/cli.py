@@ -1,20 +1,23 @@
 """
-aom: run Age of Mythology: Retold in a Modal GPU sandbox, streamed to the browser.
+steambox: run Steam games in a Modal GPU sandbox, streamed to the browser.
 
-  aom up [--restore] [--gpu L4]   start the sandbox (prints URL and password)
-  aom url                         print the desktop URL and password again
-  aom status                      what's running, game unpack and Steam progress
-  aom setup                       after the first Steam sign-in: map the game to GE-Proton
-  aom snapshot                    save Steam (client, login, prefix) for `aom up --restore`
-  aom restart-steam               restart the Steam client
-  aom sh 'CMD'                    run a shell command in the sandbox (as root)
-  aom exec -- PROG ARGS...        run a program without a shell
-  aom put LOCAL REMOTE            copy a file into the sandbox
-  aom get REMOTE LOCAL            copy a file out of the sandbox
-  aom screenshot [OUT.png]        capture the desktop
-  aom logs [SERVICE]              service logs (mini_s6, svc-selkies, steam, prepare...)
-  aom diag                        GPU, X and Vulkan diagnostics
-  aom down                        flush the Volume and stop the sandbox
+  steambox up [--restore] [--gpu L4] [--game APPID | --no-games]
+                                  start the sandbox (prints URL and password)
+  steambox url                    print the desktop URL and password again
+  steambox status                 what's running, unpacking saved games, Steam progress
+  steambox games                  installed and saved games, with their app IDs
+  steambox save-game [APPID]      save an installed game to the Volume for the next sandbox
+  steambox force-proton APPID...  run a game's Windows build although it has a Linux build
+  steambox snapshot               save Steam (client, login, prefixes) for `steambox up --restore`
+  steambox restart-steam          restart the Steam client
+  steambox sh 'CMD'               run a shell command in the sandbox (as root)
+  steambox exec -- PROG ARGS...   run a program without a shell
+  steambox put LOCAL REMOTE       copy a file into the sandbox
+  steambox get REMOTE LOCAL       copy a file out of the sandbox
+  steambox screenshot [OUT.png]   capture the desktop
+  steambox logs [SERVICE]         service logs (mini_s6, svc-selkies, steam, prepare...)
+  steambox diag                   GPU, X and Vulkan diagnostics
+  steambox down                   flush the Volume and stop the sandbox
 """
 import argparse
 import sys
@@ -35,21 +38,20 @@ echo; echo "===== copy_present layer ====="; ls -la /opt/copy_present.so /etc/vu
 
 STATUS = rf"""
 echo "===== processes ====="
-ps -eo pid,pcpu,etime,args | grep -E "[s]teamrt64/steam |[A]oMRT_s|[B]attleServer|[p]roton " | cut -c1-110
-echo; echo "===== prepare (game unpack) ====="; tail -5 /tmp/aom/prepare.log 2>/dev/null
-[ -e /tmp/aom/hold-steam ] && echo "(Steam is waiting for prepare to finish)"
+ps -eo pid,pcpu,etime,args | grep -E "[s]teamrt64/steam |[p]roton |common[/\\\\]" | grep -v grep | cut -c1-140
+echo; echo "===== prepare (unpacking saved games) ====="; tail -5 /tmp/steambox/prepare.log 2>/dev/null
+[ -e /tmp/steambox/hold-steam ] && echo "(Steam is waiting for prepare to finish)"
 echo; echo "===== Steam connection ====="; tail -2 {config.STEAM_DIR}/logs/connection_log.txt 2>/dev/null | cut -c1-120
 echo; echo "===== reaper ====="; file {config.STEAM_DIR}/steamrt64/reaper 2>/dev/null | cut -d, -f1
 """
 
 LOGS = {
-    "steam": "/tmp/aom/steam.log",
-    "prepare": "/tmp/aom/prepare.log",
-    "save-game": "/tmp/aom/save-game.log",
-    "present": "/tmp/aom/present.log",  # copy_present: game fps and per-frame timings
+    "steam": "/tmp/steambox/steam.log",
+    "prepare": "/tmp/steambox/prepare.log",
+    "save-game": "/tmp/steambox/save-game.log",
+    "present": "/tmp/steambox/present.log",  # copy_present: game fps and per-frame timings
     "steam-console": f"{config.STEAM_DIR}/logs/console-linux.txt",
-    "game": f"{config.STEAM_DIR}/steamapps/compatdata/1934680/pfx/drive_c/users/steamuser/Games/"
-            "Age of Mythology Retold/temp/Logs/MythLog.txt",
+    "launch": "/tmp/steambox/launch.log",  # one line per Proton start
 }
 
 
@@ -60,15 +62,15 @@ def print_access(sb, password=None):
 
 def cmd_up(a):
     print(f"Starting {a.gpu} sandbox{' from snapshot' if a.restore else ''} (first run builds a large image)...")
-    sb, password = S.create(gpu=a.gpu, restore=a.restore)
+    sb, password = S.create(gpu=a.gpu, restore=a.restore, games=[] if a.no_games else a.game)
     print(f"Sandbox {sb.object_id}; waiting for the desktop...")
     sb.wait_until_ready(timeout=600)
     print("Desktop is up:")
     print_access(sb, password)
-    print("The game unpacks from the Volume in the background (`aom status`); Steam starts after that.")
+    print("Saved games unpack from the Volume in the background (`steambox status`); Steam starts after that.")
     if not a.restore:
-        print("First time: sign in to Steam in the browser, then run `aom setup`, then `aom snapshot`.")
-    print("Stop with `aom down` (it also stops by itself after the timeout).")
+        print("First time: sign in to Steam in the browser, install a game and play. Then `steambox save-game`\nand `steambox snapshot` keep the game and your login for `steambox up --restore`.")
+    print("Stop with `steambox down` (it also stops by itself after the timeout).")
 
 
 def cmd_url(a):
@@ -81,22 +83,26 @@ def cmd_status(a):
     S.run(sb, "bash", "-c", STATUS)
 
 
-def cmd_setup(a):
-    sys.exit(S.guest(S.connect(), "game_setup.sh")[0])
+def cmd_games(a):
+    sys.exit(S.guest(S.connect(), "games.py", "list")[0])
+
+
+def cmd_force_proton(a):
+    sys.exit(S.guest(S.connect(), "force_proton.sh", *a.appid)[0])
 
 
 def cmd_snapshot(a):
     image_id = S.snapshot(S.connect())
-    print(f"Saved Steam snapshot {image_id}. Next time: `aom up --restore`.")
+    print(f"Saved Steam snapshot {image_id}. Next time: `steambox up --restore`.")
 
 
 def cmd_save_game(a):
-    sys.exit(S.guest(S.connect(), "save_game.sh")[0])
+    sys.exit(S.guest(S.connect(), "games.py", "save", *([a.appid] if a.appid else []))[0])
 
 
 def cmd_restart_steam(a):
     S.guest(S.connect(), "steam_start.sh")
-    print("Steam restarting (log: `aom logs steam`).")
+    print("Steam restarting (log: `steambox logs steam`).")
 
 
 def cmd_sh(a):
@@ -106,7 +112,7 @@ def cmd_sh(a):
 def cmd_exec(a):
     argv = a.argv[1:] if a.argv[:1] == ["--"] else a.argv
     if not argv:
-        sys.exit("usage: aom exec -- PROG ARGS...")
+        sys.exit("usage: steambox exec -- PROG ARGS...")
     sys.exit(S.run(S.connect(), *argv)[0])
 
 
@@ -120,7 +126,7 @@ def cmd_get(a):
 
 def cmd_screenshot(a):
     sb = S.connect()
-    remote = "/tmp/aom/screenshot.png"
+    remote = "/tmp/steambox/screenshot.png"
     code, _ = S.guest(sb, "screenshot.py", remote, str(a.scale))
     if code == 0:
         sb.filesystem.copy_to_local(remote, a.out)
@@ -142,26 +148,43 @@ def cmd_down(a):
     S.teardown(sb)
 
 
+def app_id(text):
+    if not text.isdigit():
+        raise argparse.ArgumentTypeError("app IDs are numbers: the one in store.steampowered.com/app/<id>")
+    return text
+
+
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="aom", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="steambox", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     up = sub.add_parser("up", help="start the sandbox")
     up.add_argument("--restore", action="store_true", help="restore Steam from the last snapshot")
     up.add_argument("--gpu", default=config.GPU, help=f"GPU type (default {config.GPU}; needs NVENC)")
+    which = up.add_mutually_exclusive_group()
+    which.add_argument("--game", action="append", type=app_id, metavar="APPID",
+                       help="unpack only this saved game (repeatable; default: all)")
+    which.add_argument("--no-games", action="store_true", help="don't unpack saved games")
     up.set_defaults(fn=cmd_up)
 
     for name, fn, help_ in [
         ("url", cmd_url, "print the desktop URL and password"),
         ("status", cmd_status, "show what's running"),
-        ("setup", cmd_setup, "map the game to GE-Proton (after the first sign-in)"),
+        ("games", cmd_games, "list installed and saved games"),
         ("snapshot", cmd_snapshot, "save the Steam folder for --restore"),
-        ("save-game", cmd_save_game, "write the updated game and its manifest back to the Volume"),
         ("restart-steam", cmd_restart_steam, "restart the Steam client"),
         ("diag", cmd_diag, "GPU, X and Vulkan diagnostics"),
         ("down", cmd_down, "stop the sandbox"),
     ]:
         sub.add_parser(name, help=help_).set_defaults(fn=fn)
+
+    save = sub.add_parser("save-game", help="save an installed game to the Volume")
+    save.add_argument("appid", nargs="?", type=app_id, help="needed if several games are installed")
+    save.set_defaults(fn=cmd_save_game)
+
+    force = sub.add_parser("force-proton", help="use GE-Proton for games that have a Linux build")
+    force.add_argument("appid", nargs="+", type=app_id)
+    force.set_defaults(fn=cmd_force_proton)
 
     sh = sub.add_parser("sh", help="run a shell command in the sandbox")
     sh.add_argument("command")

@@ -1,38 +1,47 @@
-# Age of Mythology: Retold on Modal Sandboxes
+# Steam games on Modal Sandboxes
 
-Run Age of Mythology: Retold (Steam app 1934680) in a Modal GPU sandbox with
-GE-Proton, streamed to your browser (video and sound) with Selkies.
+Run Steam games in a Modal GPU sandbox with GE-Proton, streamed to your browser
+(video and sound) with Selkies. It started as a setup for Age of Mythology:
+Retold; the fixes are for the sandbox, not for that game.
 
-Only the real Steam client is used, and nothing touches the game. Every fix
+Only the real Steam client is used, and nothing touches the games. Every fix
 makes the gVisor sandbox behave more like Windows or a normal Linux kernel.
 
 ## Usage
 
 ```bash
-uv run aom up                # start (prints the desktop URL and password)
-uv run aom status            # game unpack + Steam progress
+uv run steambox up                # start (prints the desktop URL and password)
+uv run steambox status            # unpacking saved games + Steam progress
 ```
 
 First time:
 
 1. Open the URL and sign in to Steam.
-2. `uv run aom setup` maps the game to GE-Proton and sets its launch options.
-3. Press Play in Steam. Before the first launch Steam sets up the game's Wine
-   prefix, which takes a minute or two.
-4. `uv run aom snapshot` saves the Steam folder (client, login, prefix) as a
-   Modal Image. It contains your Steam login, so treat it like a credential.
-   Take it after the game has launched once, so it includes the prefix.
+2. Install a game and press Play. GE-Proton is already the default, and games
+   need no launch options. The first launch sets up the game's Wine prefix,
+   which takes a minute or two.
+3. `uv run steambox save-game` writes the installed game to the
+   `steambox-games` Volume. With several installed, `steambox games` lists
+   their app IDs: `steambox save-game APPID`. `steambox logs save-game` shows
+   when it's done.
+4. `uv run steambox snapshot` saves the Steam folder (client, login, prefixes)
+   as a Modal Image. It contains your Steam login, so treat it like a
+   credential. Take it after a game has launched once, so it includes the
+   prefix, and while Steam isn't downloading anything.
 
-After that: `uv run aom up --restore`.
+After that: `uv run steambox up --restore`. It unpacks every saved game before
+Steam starts; `--game APPID` (repeatable) unpacks only that one and
+`--no-games` none. Games that aren't on disk can be installed from Steam as
+usual. Which games work: [docs/other-games.md](docs/other-games.md).
 
-Other commands: `aom url`, `aom sh 'CMD'`, `aom exec -- PROG ARGS`,
-`aom put/get`, `aom screenshot`, `aom logs [steam|prepare|save-game|game|present|svc-...]`,
-`aom diag`, `aom down`. `AOM_GPU=L4 uv run aom up` picks another GPU
+Other commands: `steambox url`, `steambox sh 'CMD'`, `steambox exec -- PROG ARGS`,
+`steambox put/get`, `steambox screenshot`, `steambox logs [steam|prepare|save-game|launch|present|svc-...]`,
+`steambox diag`, `steambox down`. `STEAMBOX_GPU=L4 uv run steambox up` picks another GPU
 (it needs NVENC: not A100/H100/B200).
 
 Every click and frame makes a round trip to the sandbox, so it runs in Modal's
-`eu` region by default. Pick the region nearest you with `AOM_REGION=us-east
-uv run aom up` (or `uk`, `us`, ...), or `AOM_REGION=any` to let Modal choose:
+`eu` region by default. Pick the region nearest you with `STEAMBOX_REGION=us-east
+uv run steambox up` (or `uk`, `us`, ...), or `STEAMBOX_REGION=any` to let Modal choose:
 cheaper and more GPUs to pick from, but possibly on another continent.
 
 The stream is set up for a game rather than a desktop (`config.py`): Selkies'
@@ -40,7 +49,7 @@ Turbo mode, constant bitrate starting at 20 Mbps, full-resolution colour
 (4:4:4), and at most ~0.5 s of frames queued for a slow connection. The browser
 sidebar can still change bitrate and mode.
 
-`aom logs present` shows how fast the game draws, one line a second:
+`steambox logs present` shows how fast the game draws, one line a second:
 
 ```
 17:42:03 2584x1080 fps 41.3 | game avg 24.2 max 32.2 ms | present avg 0.0 max 0.0 ms (gpu wait 8.3, copy 1.8, x 2.0) | latency avg 12.1 max 13.4 ms, shown 42, dropped 0 [async fifo]
@@ -61,20 +70,25 @@ worker thread waits for the GPU and hands the frame to X, so `present` is about
 takes to reach the screen, including any wait in the queue; it stays around
 12 ms in game. With the game's FIFO mode every frame is shown; MAILBOX skips
 stale ones (`dropped`), and `COPY_PRESENT_MODE=fifo|mailbox` overrides the
-game's choice. `COPY_PRESENT_ASYNC=0` (in `guest/aom_launch.sh`) goes back to
+game's choice. `COPY_PRESENT_ASYNC=0` (in the game's launch options:
+`COPY_PRESENT_ASYNC=0 %command%`) goes back to
 the synchronous present (`[sync]`), where the game's thread waits for every
 frame to be shown. See [docs/display-layer.md](docs/display-layer.md).
 
-The desktop has a fixed size (default 2580x1080, 21:9; `AOM_RESOLUTION=WxH
-uv run aom up` changes it), and the browser scales the stream to its window
-or to fullscreen. The game launches at the desktop size and can't follow a
-resize while it runs.
+`steambox up` sizes the desktop to the screen you run it on: the screen's shape at
+1080 lines, e.g. 1728x1080 on a 16" MacBook Pro or 2576x1080 on a 3440x1440
+ultrawide. With several screens it uses the one with the active window. This
+works on macOS; elsewhere the size is 1920x1080. `STEAMBOX_RESOLUTION=WxH uv run steambox
+up` sets it yourself. The size then stays fixed: the browser scales the stream
+to its window or to fullscreen, but the game launches at the desktop size and
+can't follow a resize while it runs. After moving to another screen, run
+`steambox down` and `steambox up --restore` again.
 
-The game comes from the `aom-steam-library` Volume (`/data/aomrt_game.tar`)
-and is unpacked to local disk at startup, with Steam's manifest for that build
-(`/data/appmanifest_1934680.acf`) so Steam knows what's installed. Game updates
-land on local disk only: after Steam updates the game, quit it and run
-`uv run aom save-game` to write the game and its manifest back to the Volume.
+Games install to local disk (`/games`), which goes away with the sandbox. Only
+`save-game` keeps them: as `/data/games/<appid>.tar` on the Volume, with Steam's
+manifest for that build so Steam knows what's installed. The same goes for
+updates: after Steam updates a game, quit it and run `steambox save-game`
+again. `STEAMBOX_VOLUME` picks another Volume.
 
 On a Mac, right-click needs a secondary click turned on in macOS (Magic Mouse:
 System Settings → Mouse → Secondary click → Click Right Side). Otherwise the
@@ -87,7 +101,7 @@ src/modal_ubuntu_xfce_example/
   config.py     app, GPU, Volume, paths
   images.py     the image: linuxserver/steam + GE-Proton + Linux Steam + shims
   sandbox.py    create / connect / run / restore / snapshot / teardown
-  cli.py        the `aom` command
+  cli.py        the `steambox` command
   native/       C sources built into the image
   guest/        scripts and helpers that run inside the sandbox
   examples/     earlier stages: plain noVNC desktop, GPU check
@@ -103,14 +117,17 @@ src/modal_ubuntu_xfce_example/
 | `native/pipefix.c` | Packet-mode pipes (`pipe2(O_DIRECT)`) are rejected |
 | `native/reaper64.c` | Steam's `reaper` launcher is 32-bit; gVisor can't run 32-bit binaries. Steam restores its own at every start, so `guest/steam_start.sh` swaps it back after login |
 | `native/copy_present.c` | NVIDIA Vulkan can't create X11 swapchains (no DRI3, no `/dev/dri`); presents via a CPU copy |
-| Wine virtual desktop (`guest/aom_launch.sh`) | Selkies' screen modes crash Wine's monitor DPI code; the desktop is sized to the screen at each launch |
-| Fixed desktop size (`config.py`) | A running game can't follow a screen resize, and live resizes upset Wine |
+| Wine virtual desktop (`guest/proton_launch.sh`) | Selkies' screen modes crash Wine's monitor DPI code; the desktop is sized to the screen at each launch |
+| Fixed desktop size (`screen.py`) | A running game can't follow a screen resize, and live resizes upset Wine |
+| `guest/proton_launch.sh` in Proton's `toolmanifest.vdf` | Every game needs the shims and settings below, without per-game launch options |
 | `trapfix` etc. for all of Steam (`guest/steam_start.sh`) | Steam runs Proton itself (prefix setup, install scripts), outside the game's launch options |
-| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` spins forever and blocks Play; it only registers a URL handler, firewall rules and Xbox-invite keys, so it's ended and the game launches |
+| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` can spin forever and block Play; once no redistributable installer (vcredist, ...) has run for 10 s, it's ended and the game launches |
 | GE-Proton on the host | Steam's runtime container needs namespaces |
 | `PROTON_NO_FSYNC=1` | No `futex_waitv` |
 
 ## Known issues
+
+Age of Mythology: Retold:
 
 - Frame rate still drops in big battles, and there are occasional short
   hitches. The present no longer holds the game's thread, so in those scenes

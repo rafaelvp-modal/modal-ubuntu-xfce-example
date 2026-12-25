@@ -3,7 +3,7 @@
 Set a value inside a Valve text KeyValues (.vdf) file, creating missing keys.
 
 Usage: vdf_set.py FILE KEY/PATH/... VALUE
-  e.g. vdf_set.py config.vdf "InstallConfigStore/Software/Valve/Steam/CompatToolMapping/1934680/name" GE-Proton11-14
+  e.g. vdf_set.py config.vdf "InstallConfigStore/Software/Valve/Steam/CompatToolMapping/0/name" GE-Proton11-14
 Key matching is case-insensitive (Steam mixes "Steam" and "steam"). Edit only while Steam is stopped:
 Steam rewrites these files on exit.
 """
@@ -42,8 +42,7 @@ def dump(d, depth=0):
     return "".join(out)
 
 
-def main():
-    path, keypath, value = sys.argv[1], sys.argv[2], sys.argv[3]
+def set_value(path, keypath, value):
     with open(path, encoding="utf-8") as f:
         data = parse(f.read())
     cur = data
@@ -59,6 +58,10 @@ def main():
     with open(path, "w", encoding="utf-8") as f:
         f.write(dump(data))
     print(f"{path}: {keypath} = {value}")
+
+
+def main():
+    set_value(*sys.argv[1:4])
 
 
 if __name__ == "__main__":

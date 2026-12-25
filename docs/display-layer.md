@@ -7,13 +7,13 @@ the CPU and putting it into the X window with MIT-SHM. Selkies then captures
 the window and encodes it with NVENC.
 
 With a synchronous present it held 60 fps in most of the game, but big
-battles dropped to about 42 fps. The timing log (`aom logs present`) showed
+battles dropped to about 42 fps. The timing log (`steambox logs present`) showed
 why, and the pipelined present below is the fix.
 
 ## Status
 
 Steps 1, 2, 3 and 5 below are implemented and on by default
-(`COPY_PRESENT_ASYNC=0` in `guest/aom_launch.sh` restores the synchronous
+(`COPY_PRESENT_ASYNC=0` in `guest/proton_launch.sh` restores the synchronous
 present). The swapchain's present mode is honoured too: FIFO shows every
 frame; MAILBOX/IMMEDIATE skip stale ones. Tested with `vkcube` at 2584x1080 on
 the A10G:

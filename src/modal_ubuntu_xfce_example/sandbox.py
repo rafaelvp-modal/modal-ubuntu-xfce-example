@@ -1,6 +1,6 @@
 """
 Sandbox lifecycle: create, find, run commands in, snapshot and tear down the
-AoM sandbox. The CLI (cli.py) is a thin layer over these functions.
+Steam sandbox. The CLI (cli.py) is a thin layer over these functions.
 """
 import secrets
 import sys
@@ -9,7 +9,7 @@ import time
 import modal
 import modal.exception
 
-from . import config
+from . import config, screen
 from .images import build_image
 
 
@@ -22,18 +22,28 @@ def state() -> modal.Dict:
     return modal.Dict.from_name(config.STATE_DICT, create_if_missing=True)
 
 
-def create(gpu: str = config.GPU, restore: bool = False) -> tuple[modal.Sandbox, str]:
+def create(gpu: str = config.GPU, restore: bool = False, games: list[str] | None = None) -> tuple[modal.Sandbox, str]:
     """Start the sandbox. With restore=True, copy the last Steam snapshot in
-    (Steam client, login, Proton prefix) before Steam starts."""
+    (Steam client, login, Proton prefixes) before Steam starts. `games` are the
+    app IDs to unpack from the Volume: None for all saved games, [] for none."""
     snapshot = None
     if restore:
         image_id = state().get("snapshot_image_id")
         if not image_id:
-            sys.exit("No snapshot saved yet: run `aom snapshot` after setting things up once.")
+            sys.exit("No snapshot saved yet: run `steambox snapshot` after setting things up once.")
         snapshot = modal.Image.from_id(image_id)
 
     password = secrets.token_urlsafe(12)
-    env = dict(config.SANDBOX_ENV, AOM_RESTORE="1" if restore else "0")
+    size, source = screen.resolution()
+    print(f"Desktop size: {size} ({source})")
+    width, height = size.split("x")
+    env = dict(
+        config.SANDBOX_ENV,
+        STEAMBOX_RESTORE="1" if restore else "0",
+        STEAMBOX_RESTORE_GAMES="all" if games is None else " ".join(games),
+        SELKIES_MANUAL_WIDTH=width,  # setting both locks Selkies to manual resolution
+        SELKIES_MANUAL_HEIGHT=height,
+    )
     with modal.enable_output():
         sb = modal.Sandbox.create(
             "bash", f"{config.GUEST_DIR}/prepare.sh",
@@ -59,14 +69,14 @@ def create(gpu: str = config.GPU, restore: bool = False) -> tuple[modal.Sandbox,
 
 
 def connect() -> modal.Sandbox:
-    """Find the running AoM sandbox."""
+    """Find the running sandbox."""
     try:
         return modal.Sandbox.from_name(config.APP_NAME, config.SANDBOX_NAME)
     except modal.exception.NotFoundError:
         pass
     found = list(modal.Sandbox.list(app_id=get_app().app_id, tags=config.TAGS))
     if not found:
-        sys.exit("No AoM sandbox is running: start one with `aom up`.")
+        sys.exit("No sandbox is running: start one with `steambox up`.")
     return found[0]
 
 
@@ -93,25 +103,25 @@ def guest(sb: modal.Sandbox, script: str, *args: str, echo: bool = True) -> tupl
 
 
 def restore_steam(sb: modal.Sandbox, snapshot: modal.Image) -> None:
-    # prepare.sh creates /tmp/aom/hold-steam first thing; wait for it so we don't
+    # prepare.sh creates /tmp/steambox/hold-steam first thing; wait for it so we don't
     # clear restore-pending before prepare.sh has set it.
     for _ in range(120):
-        if run(sb, "test", "-e", "/tmp/aom/hold-steam", echo=False)[0] == 0:
+        if run(sb, "test", "-e", "/tmp/steambox/hold-steam", echo=False)[0] == 0:
             break
         time.sleep(1)
     print("Restoring Steam from snapshot...")
     sb.mount_image(config.SNAPSHOT_MOUNT, snapshot)
     code, _ = run(sb, "bash", "-c",
                   f"cp -a {config.SNAPSHOT_MOUNT}/. {config.STEAM_DIR}/ && "
-                  "chown -R 1000:1000 /config/.local && rm -f /tmp/aom/restore-pending")
+                  "chown -R 1000:1000 /config/.local && rm -f /tmp/steambox/restore-pending")
     if code != 0:
         print("warning: restore failed; continuing with a fresh Steam install", file=sys.stderr)
-        run(sb, "rm", "-f", "/tmp/aom/restore-pending", echo=False)
+        run(sb, "rm", "-f", "/tmp/steambox/restore-pending", echo=False)
 
 
 def snapshot(sb: modal.Sandbox) -> str:
-    """Save the Steam folder (client, login, config, Proton prefix) as an Image.
-    The game itself lives in /games, outside the folder, so it isn't included.
+    """Save the Steam folder (client, login, config, Proton prefixes) as an Image.
+    The games live in /games, outside the folder, so they aren't included.
     The snapshot contains your Steam login: treat it like a credential."""
     guest(sb, "steam_stop.sh")
     try:
@@ -130,3 +140,4 @@ def teardown(sb: modal.Sandbox) -> None:
     except Exception as e:  # best effort
         print(f"volume sync skipped: {e}", file=sys.stderr)
     sb.terminate()
+    sb.wait(raise_on_termination=False)  # its name is taken until it's gone, and `up` needs it
