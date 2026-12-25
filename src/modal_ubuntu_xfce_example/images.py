@@ -40,6 +40,8 @@ def build_image() -> modal.Image:
             "apt-get update && apt-get install -y --no-install-recommends "
             # diagnostics and input/screenshot tools
             "vulkan-tools mesa-utils pciutils x11-apps xdotool xinput "
+            # controllers in games: Wine reads them through SDL, which Steam's runtime would provide
+            "libsdl2-2.0-0 "
             # to build the shims and the Vulkan layer
             "gcc libc6-dev libvulkan-dev libx11-dev libxext-dev "
             "&& rm -rf /var/lib/apt/lists/*"

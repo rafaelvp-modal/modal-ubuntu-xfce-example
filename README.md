@@ -90,6 +90,9 @@ manifest for that build so Steam knows what's installed. The same goes for
 updates: after Steam updates a game, quit it and run `steambox save-game`
 again. `STEAMBOX_VOLUME` picks another Volume.
 
+Controllers go through the browser: pair one with your computer, click into the
+stream and press a button. Whatever its make, games see an Xbox 360 controller.
+
 On a Mac, right-click needs a secondary click turned on in macOS (Magic Mouse:
 System Settings → Mouse → Secondary click → Click Right Side). Otherwise the
 browser sends a left-click.
@@ -121,8 +124,9 @@ src/modal_ubuntu_xfce_example/
 | Fixed desktop size (`screen.py`) | A running game can't follow a screen resize, and live resizes upset Wine |
 | `guest/proton_launch.sh` in Proton's `toolmanifest.vdf` | Every game needs the shims and settings below, without per-game launch options |
 | `trapfix` etc. for all of Steam (`guest/steam_start.sh`) | Steam runs Proton itself (prefix setup, install scripts), outside the game's launch options |
-| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` can spin forever and block Play; once no redistributable installer (vcredist, ...) has run for 10 s, it's ended and the game launches |
+| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` spins forever and blocks Play, and redistributable installers (vcredist, DirectX) are 32-bit and hang; both are ended and the game launches |
 | GE-Proton on the host | Steam's runtime container needs namespaces |
+| Selkies input libraries for Steam (`guest/steam_start.sh`), `libsdl2` | No `/dev/uinput` or `/sys/class/input`, so controllers only exist through Selkies' preloaded libraries, and Wine finds them only through SDL |
 | `PROTON_NO_FSYNC=1` | No `futex_waitv` |
 
 ## Known issues

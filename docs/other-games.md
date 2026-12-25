@@ -9,15 +9,17 @@ layer and a virtual desktop the size of the screen.
 | 64-bit, Direct3D 9–12 or Vulkan | Yes, through DXVK/vkd3d-proton and `copy_present`. This is most games of the last ten years. |
 | Has a Linux build | Use the Windows build: `steambox force-proton APPID`. Linux builds don't get the display layer. |
 | OpenGL | Draws, but on the CPU (llvmpipe): fine for simple 2D, too slow for 3D. If the game has a Direct3D or Vulkan option, use it. |
-| **32-bit** | **No.** It hangs at 100% of a core, before showing a window (see below). |
+| **32-bit** | **No.** They would hang (see below), so the launcher shows a message and stops. |
 | Kernel-level anti-cheat (EasyAntiCheat, BattlEye, ...) | Not expected to work. |
 
 Also check the game on ProtonDB, and its size: the GPU is an A10G (24 GB) by
 default, with 8 CPUs and 32 GB of memory.
 
 What was tried: Age of Mythology: Retold (D3D12) was played on the AoM-only
-version of this setup. The general version was checked with small
-64-bit D3D11, D3D9 and OpenGL test programs, not yet with a game from Steam.
+version of this setup. On the general version, HoloCure (2420510)
+starts and holds 60 fps with no settings; D3D11, D3D9 and OpenGL were also
+checked with small 64-bit test programs. Alan Wake (108710) is 32-bit and
+doesn't run.
 
 ## Settings for one game
 
@@ -29,6 +31,10 @@ COPY_PRESENT_ASYNC=0 %command%              synchronous present
 PROTON_LOG=1 %command%                      log to /tmp/steambox (can grow to 1 GB in minutes)
 STEAMBOX_DESKTOP=1280x720 %command%         smaller virtual desktop
 ```
+
+If a 64-bit game stays at "Installing Game-Specific fixes", GE-Proton's fix for
+it is probably running a 32-bit installer, which hangs. `PROTONFIXES_DISABLE=1
+%command%` skips the fix; the game may then have the problem it was for.
 
 `steambox logs launch` shows each start of Proton, `steambox logs present` the
 frame rate. If `present` stays empty, the game isn't presenting through Vulkan.

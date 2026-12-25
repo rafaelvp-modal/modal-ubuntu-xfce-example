@@ -30,8 +30,12 @@ START_LINES=$(wc -l < "$LOG" 2>/dev/null || echo 0)
 # install scripts before the first launch), and without trapfix that spins
 # forever in syswow64 rundll32. trapfix only turns on SUD emulation in Wine
 # processes; elsewhere it just fills in the trap fields of fault signals.
+# The Selkies libraries show the browser's controllers as /dev/input devices, to
+# Steam and to the games it starts. They look for Selkies' sockets in
+# XDG_RUNTIME_DIR, which is a different folder for Steam, so name it.
+PADS=/usr/lib/selkies_input_interposer.so:/opt/lib/libudev.so.1.0.0-fake
 setsid bash -c "$(declare -f as_abc); as_abc env HOME=/config USER=abc DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/.XDG \
-  LD_PRELOAD=/opt/trapfix.so:/opt/pipefix.so PROTON_USE_XALIA=0 PROTON_NO_FSYNC=1 bash -c 'cd $S && unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH &&
+  LD_PRELOAD=/opt/trapfix.so:/opt/pipefix.so:$PADS SELKIES_JS_SOCKET_PATH=/config/.XDG PROTON_USE_XALIA=0 PROTON_NO_FSYNC=1 bash -c 'cd $S && unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH &&
   exec ./steamrt64/steam -no-cef-sandbox -cef-disable-gpu -cef-disable-gpu-compositing'" \
   > /tmp/steambox/steam.log 2>&1 < /dev/null &
 
@@ -46,25 +50,18 @@ setsid bash -c "$(declare -f as_abc); as_abc env HOME=/config USER=abc DISPLAY=:
 
 # Steam runs a game's install scripts (registry keys, firewall rules, and for
 # some games redistributables such as vcredist) through Proton before launching
-# it. The admin helper, SteamService.exe /installscript, can spin forever on
-# gVisor, and Steam waits on it. Once the helper has gone 10 s without a
-# redistributable installer running (5 minutes at most), end the script run:
+# it. On gVisor they hang: the admin helper, SteamService.exe /installscript,
+# spins, and the redistributable installers are 32-bit, even VC_redist.x64.exe.
+# Steam waits on them, so end the script run as soon as the helper appears:
 # Steam logs "Standalone evaluator returned error code" and launches the game.
-installing() {
-  ps -eo args | grep -iE '_commonredist|vc_?redist|dxsetup|physx|dotnet|ndp[0-9]|oalinst' \
-    | grep -qvE 'SteamService|iscriptevaluator|grep'
-}
-( idle=0 total=0
-  while pgrep -x steam > /dev/null || sleep 30; do
+# The installers must go too, or Proton waits for their wineserver. Proton has
+# its own versions of most of what they install.
+( while pgrep -x steam > /dev/null || sleep 30; do
     if pgrep -f 'SteamService.exe /installscript' > /dev/null; then
-      total=$((total + 2)); idle=$((idle + 2)); installing && idle=0
-      if [ $idle -gt 10 ] || [ $total -gt 300 ]; then
-        pkill -9 -f 'SteamService.exe /installscript|iscriptevaluator.exe'
-        echo "$(date +%T) ended the install script run after ${total}s" >> /tmp/steambox/steam.log
-        idle=0 total=0
-      fi
-    else
-      idle=0 total=0
+      sleep 3
+      pkill -9 -f 'SteamService.exe /installscript|iscriptevaluator.exe'
+      pkill -9 -i -f '_CommonRedist|vc_?redist|dxsetup'
+      echo "$(date +%T) ended the install script run" >> /tmp/steambox/steam.log
     fi
     sleep 2
   done
