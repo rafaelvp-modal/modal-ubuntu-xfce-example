@@ -14,7 +14,7 @@ touch /tmp/steambox/hold-steam  # last: the host waits for it before restoring
 (
   exec >> /tmp/steambox/prepare.log 2>&1
   echo "== $(date +%T) prepare start"
-  for i in $(seq 1 1800); do [ -e /tmp/steambox/restore-pending ] || break; sleep 1; done
+  for _ in $(seq 1 1800); do [ -e /tmp/steambox/restore-pending ] || break; sleep 1; done
   python3 /opt/steambox/guest/games.py restore
   chown -R 1000:1000 /config/.local /games
   rm -f /tmp/steambox/hold-steam

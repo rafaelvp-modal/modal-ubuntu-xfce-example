@@ -1,8 +1,10 @@
 """Pick the desktop size for the stream from the screen of the machine running `steambox up`."""
 import json
+import re
 import subprocess
 
 from . import config
+from .errors import SteamboxError
 
 # The screen the user is on (the one with the active window), in points, and
 # the height of the notch: a fullscreen browser stays below it.
@@ -35,7 +37,10 @@ def detect() -> str | None:
 def resolution() -> tuple[str, str]:
     """(WxH, where it came from): STEAMBOX_RESOLUTION, else this screen, else the default."""
     if config.RESOLUTION:
-        return config.RESOLUTION.lower(), "STEAMBOX_RESOLUTION"
+        chosen = config.RESOLUTION.lower()
+        if not re.fullmatch(r"[1-9]\d*x[1-9]\d*", chosen):
+            raise SteamboxError(f"STEAMBOX_RESOLUTION must look like 1920x1080, not {config.RESOLUTION!r}.")
+        return chosen, "STEAMBOX_RESOLUTION"
     if size := detect():
         return size, "from this screen"
     return config.DEFAULT_RESOLUTION, "default: couldn't read this screen"

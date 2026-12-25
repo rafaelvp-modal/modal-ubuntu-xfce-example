@@ -8,9 +8,9 @@ order, then starts each long-running service with a restart loop.
 
 Logs: /tmp/svc/<name>.log   Summary: /tmp/svc/mini_s6.log
 """
+import contextlib
 import os
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -23,14 +23,12 @@ ENV_DIR = Path("/run/s6/container_environment")
 SKIP_PREFIXES = ("s6rc-",)
 SKIP = {"svc-docker", "svc-cron", "user", "user2"}
 
-LOG_DIR.mkdir(parents=True, exist_ok=True)
-_log_file = open(LOG_DIR / "mini_s6.log", "a", buffering=1)
-
 
 def log(msg):
     line = f"[mini_s6 {time.strftime('%H:%M:%S')}] {msg}"
     print(line, flush=True)
-    _log_file.write(line + "\n")
+    with open(LOG_DIR / "mini_s6.log", "a") as f:
+        f.write(line + "\n")
 
 
 def read_type(svc):
@@ -68,7 +66,7 @@ def topo_order(services):
         state[name] = "visiting"
         svc = services[name]
         for dep in svc["deps"] + svc["contents"]:
-            visit(dep, stack + (name,))
+            visit(dep, (*stack, name))
         state[name] = "done"
         order.append(name)
 
@@ -83,22 +81,20 @@ def write_container_env():
     for k, v in os.environ.items():
         if "/" in k or not k:
             continue
-        try:
+        with contextlib.suppress(OSError):
             (ENV_DIR / k).write_text(v)
-        except OSError:
-            pass
 
 
 def run_oneshot(name, svc):
     up = svc["path"] / "up"
     if not up.exists():
         return
-    logf = open(LOG_DIR / f"{name}.log", "a")
     cmd = ["execlineb", "-P", str(up)]
-    try:
-        rc = subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT, timeout=300).returncode
-    except Exception as e:
-        rc = f"error: {e}"
+    with open(LOG_DIR / f"{name}.log", "a") as logf:
+        try:
+            rc = subprocess.run(cmd, stdout=logf, stderr=subprocess.STDOUT, timeout=300, check=False).returncode
+        except (OSError, subprocess.SubprocessError) as e:
+            rc = f"error: {e}"
     log(f"oneshot {name}: exit {rc}")
 
 
@@ -109,17 +105,18 @@ def supervise(name, run_path):
         with open(LOG_DIR / f"{name}.log", "a") as logf:
             logf.write(f"\n=== start {name} (restart #{restarts}) ===\n")
             logf.flush()
-            p = subprocess.Popen(
-                [str(run_path)], cwd=str(run_path.parent),
-                stdout=logf, stderr=subprocess.STDOUT,
-            )
-            rc = p.wait()
+            try:
+                rc = subprocess.run([str(run_path)], cwd=run_path.parent, stdout=logf,
+                                    stderr=subprocess.STDOUT, check=False).returncode
+            except OSError as e:  # keep trying: this thread is all that restarts the service
+                rc = f"error: {e}"
         restarts += 1
         log(f"longrun {name} exited with {rc}; restart #{restarts} in 2s")
         time.sleep(2)
 
 
 def main():
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = "/command:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
     write_container_env()
 
@@ -147,4 +144,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

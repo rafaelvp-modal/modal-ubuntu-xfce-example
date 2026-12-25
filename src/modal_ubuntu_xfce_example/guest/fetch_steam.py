@@ -1,57 +1,44 @@
 #!/usr/bin/env python3
 """
-Download a Steam client straight from Valve's client update CDN, without
-running the 32-bit bootstrapper.
+Download the Linux Steam client (including the 64-bit steamrt64 client) straight
+from Valve's client update CDN, without running the 32-bit bootstrapper.
 
-Usage:  python3 fetch_steam.py TARGET_DIR [MANIFEST]
-  MANIFEST: steam_client_ubuntu12 for Linux (includes the 64-bit steamrt64
-  client), or steam_client_win64 / steam_client_win32 for Windows.
-  Default: the Windows client, 64-bit if available.
+Usage:  python3 fetch_steam.py TARGET_DIR
 
 The packages are zips, which drop Unix permissions, so ELF binaries and
 scripts are marked executable afterwards.
 """
+import hashlib
+import http.client
 import io
 import lzma
 import os
-import re
 import struct
 import sys
+import time
 import urllib.request
 import zipfile
 
-TARGET = sys.argv[1] if len(sys.argv) > 1 else "/config/steam-win"
+from vdf import parse
+
 CDNS = [
     "https://client-update.steamstatic.com/",
     "https://media.steampowered.com/client/",
 ]
-MANIFESTS = [sys.argv[2]] if len(sys.argv) > 2 else ["steam_client_win64", "steam_client_win32"]
+MANIFEST = "steam_client_ubuntu12"
+ATTEMPTS = 3
 
 
 def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Valve/Steam HTTP Client 1.0"})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        return r.read()
-
-
-def parse_vdf(text):
-    """Minimal Valve KeyValues parser: nested dicts of strings."""
-    tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
-    stack, cur, key = [], {}, None
-    for s, brace in tokens:
-        if brace == "{":
-            new = {}
-            cur[key] = new
-            stack.append(cur)
-            cur, key = new, None
-        elif brace == "}":
-            cur = stack.pop()
-        elif key is None:
-            key = s
-        else:
-            cur[key] = s
-            key = None
-    return cur
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                return r.read()
+        except (OSError, http.client.HTTPException):
+            if attempt == ATTEMPTS:
+                raise
+            time.sleep(2 * attempt)
 
 
 def unvz(data):
@@ -105,59 +92,39 @@ def mark_executables(root):
     return n
 
 
-def pe_arch(path):
-    with open(path, "rb") as f:
-        d = f.read(4096)
-    off = struct.unpack("<I", d[0x3C:0x40])[0]
-    m = struct.unpack("<H", d[off + 4:off + 6])[0]
-    return {0x14C: "32-bit (i386)", 0x8664: "64-bit (x86_64)"}.get(m, hex(m))
-
-
 def find_manifest():
     for cdn in CDNS:
-        for name in MANIFESTS:
-            try:
-                text = get(cdn + name).decode("utf-8", "replace")
-                print(f"manifest: {cdn}{name} ({len(text)} bytes)")
-                return cdn, name, text
-            except Exception as e:
-                print(f"  no {cdn}{name}: {e}")
+        try:
+            return cdn, get(cdn + MANIFEST).decode("utf-8")
+        except OSError as e:
+            print(f"no manifest at {cdn}: {e}")
     sys.exit("No client manifest found.")
 
 
+def fetch_package(cdn, info):
+    """The package as zip bytes, checked against the manifest's SHA-256."""
+    name, digest = (info["zipvz"], info["sha2vz"]) if "zipvz" in info else (info["file"], info["sha2"])
+    raw = get(cdn + name)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError(f"{name}: SHA-256 doesn't match the manifest")
+    return unvz(raw)
+
+
 def main():
-    cdn, name, text = find_manifest()
-    print("\n".join(text.splitlines()[:15]), "\n...")
-    vdf = parse_vdf(text)
-    root = next(iter(vdf.values()))
-    print(f"client version: {root.get('version', '?')}")
-
+    target = sys.argv[1]
+    cdn, text = find_manifest()
+    root = next(iter(parse(text).values()))
     packages = {k: v for k, v in root.items() if isinstance(v, dict) and "file" in v}
-    print(f"{len(packages)} packages: {', '.join(packages)}")
-    os.makedirs(TARGET, exist_ok=True)
-
-    for pkg, info in packages.items():
-        files = [info["file"]]
-        if "zipvz" in info:  # compressed variant, when offered
-            files.insert(0, info["zipvz"])
-        for fname in files:
-            try:
-                raw = get(cdn + fname)
-            except Exception as e:
-                print(f"  {pkg}: {fname} failed ({e})")
-                continue
-            data = unvz(raw)
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                extract(z, TARGET)
-            print(f"  {pkg}: {fname} ({len(raw) // 1024} KiB) extracted")
-            break
-
-    print(f"marked {mark_executables(TARGET)} files executable")
-    for exe in ("steam.exe", "Steam.exe", "bin/steam.exe"):
-        p = os.path.join(TARGET, exe)
-        if os.path.exists(p):
-            print(f"{exe}: {pe_arch(p)}")
-    print("done")
+    if not packages:
+        sys.exit("The client manifest lists no packages.")
+    print(f"client version {root.get('version', '?')}, {len(packages)} packages from {cdn}")
+    os.makedirs(target, exist_ok=True)
+    # Any failure stops the image build: a client with a package missing would be cached.
+    for package, info in packages.items():
+        with zipfile.ZipFile(io.BytesIO(fetch_package(cdn, info))) as z:
+            extract(z, target)
+        print(f"  {package}")
+    print(f"marked {mark_executables(target)} files executable")
 
 
 if __name__ == "__main__":

@@ -88,7 +88,8 @@ Games install to local disk (`/games`), which goes away with the sandbox. Only
 `save-game` keeps them: as `/data/games/<appid>.tar` on the Volume, with Steam's
 manifest for that build so Steam knows what's installed. The same goes for
 updates: after Steam updates a game, quit it and run `steambox save-game`
-again. `STEAMBOX_VOLUME` picks another Volume.
+again. `STEAMBOX_VOLUME` picks another Volume. `steambox down` refuses to stop while a
+game is still being saved; `--force` stops anyway and loses that save.
 
 Controllers go through the browser: pair one with your computer, click into the
 stream and press a button. Whatever its make, games see an Xbox 360 controller.
@@ -105,6 +106,8 @@ src/modal_ubuntu_xfce_example/
   images.py     the image: linuxserver/steam + GE-Proton + Linux Steam + shims
   sandbox.py    create / connect / run / restore / snapshot / teardown
   cli.py        the `steambox` command
+  screen.py     picks the desktop size from your screen
+  errors.py     errors shown as one line instead of a traceback
   native/       C sources built into the image
   guest/        scripts and helpers that run inside the sandbox
 ```
@@ -122,10 +125,28 @@ src/modal_ubuntu_xfce_example/
 | Fixed desktop size (`screen.py`) | A running game can't follow a screen resize, and live resizes upset Wine |
 | `guest/proton_launch.sh` in Proton's `toolmanifest.vdf` | Every game needs the shims and settings below, without per-game launch options |
 | `trapfix` etc. for all of Steam (`guest/steam_start.sh`) | Steam runs Proton itself (prefix setup, install scripts), outside the game's launch options |
-| Install-script watchdog (`guest/steam_start.sh`) | Steam's `SteamService.exe /installscript` spins forever and blocks Play, and redistributable installers (vcredist, DirectX) are 32-bit and hang; both are ended and the game launches |
+| Install-script watchdog (`guest/script_watchdog.sh`) | Steam's `SteamService.exe /installscript` spins forever and blocks Play, and redistributable installers (vcredist, DirectX) are 32-bit and hang; both are ended and the game launches |
 | GE-Proton on the host | Steam's runtime container needs namespaces |
 | Selkies input libraries for Steam (`guest/steam_start.sh`), `libsdl2` | No `/dev/uinput` or `/sys/class/input`, so controllers only exist through Selkies' preloaded libraries, and Wine finds them only through SDL |
 | `PROTON_NO_FSYNC=1` | No `futex_waitv` |
+
+## Development
+
+```bash
+uv run ruff check
+uv run mypy
+uv run shellcheck src/modal_ubuntu_xfce_example/guest/*.sh
+uv run pytest
+```
+
+CI runs these and compiles `native/` on every pull request. They don't start a
+sandbox, so after changing the image or a guest script, try it for real next to
+your own setup: `STEAMBOX_NAME=test uv run steambox up` uses its own sandbox,
+Volume and snapshot. Set the same `STEAMBOX_NAME` for the other commands,
+`down` included.
+
+The base image and GE-Proton are pinned in `images.py`. Steam isn't: Valve only
+serves the current client, whose packages are checked against its manifest.
 
 ## Known issues
 

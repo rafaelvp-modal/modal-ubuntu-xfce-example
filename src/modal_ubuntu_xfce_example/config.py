@@ -1,10 +1,13 @@
 """Settings shared by the image, the sandbox and the CLI."""
 import os
 
-APP_NAME = "steambox"
-SANDBOX_NAME = "steambox"
-TAGS = {"project": "steambox"}
-STATE_DICT = "steambox-state"  # Modal Dict: snapshot image id, desktop password
+# Prefix for everything created on Modal. STEAMBOX_NAME=test gives a separate
+# sandbox, Volume and snapshot next to your usual ones.
+NAME = os.environ.get("STEAMBOX_NAME", "steambox")
+APP_NAME = NAME
+SANDBOX_NAME = NAME
+TAGS = {"project": NAME}
+STATE_DICT = f"{NAME}-state"  # Modal Dict: snapshot image id, desktop password
 
 # The GPU needs graphics and an NVENC encoder: L4, A10G, L40S or T4 work.
 # A100, H100 and B200 have no NVENC. Override with STEAMBOX_GPU.
@@ -20,14 +23,15 @@ TIMEOUT_S = 4 * 60 * 60
 HTTP_PORT = 3000  # linuxserver nginx (plain HTTP); Modal's tunnel adds TLS
 
 # Volume with the saved games (guest/games.py): /data/games/<appid>.tar and .acf.
-VOLUME_NAME = os.environ.get("STEAMBOX_VOLUME", "steambox-games")
+VOLUME_NAME = os.environ.get("STEAMBOX_VOLUME", f"{NAME}-games")
 
 # Paths inside the sandbox.
 STEAM_DIR = "/config/.local/share/Steam"
 GUEST_DIR = "/opt/steambox/guest"
 SNAPSHOT_MOUNT = "/opt/steambox/state"
+RUN_DIR = "/tmp/steambox"  # logs and start-up flags; the guest scripts use the same path
+SERVICE_LOG_DIR = "/tmp/svc"  # written by guest/mini_s6.py
 
-# Environment for the sandbox's services (the desktop password goes in a Secret).
 # Fixed desktop size (WxH). Selkies would otherwise resize the X screen to the
 # browser window, but a running game keeps the size it launched at, and live
 # resizes upset Wine. With a fixed size the browser just scales the video.
@@ -35,6 +39,7 @@ SNAPSHOT_MOUNT = "/opt/steambox/state"
 RESOLUTION = os.environ.get("STEAMBOX_RESOLUTION")
 DEFAULT_RESOLUTION = "1920x1080"  # when the screen can't be read
 
+# Environment for the sandbox's services (the desktop password goes in a Secret).
 SANDBOX_ENV = {
     "PUID": "1000",
     "PGID": "1000",

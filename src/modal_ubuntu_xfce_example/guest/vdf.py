@@ -1,17 +1,11 @@
-#!/usr/bin/env python3
-"""
-Set a value inside a Valve text KeyValues (.vdf) file, creating missing keys.
-
-Usage: vdf_set.py FILE KEY/PATH/... VALUE
-  e.g. vdf_set.py config.vdf "InstallConfigStore/Software/Valve/Steam/CompatToolMapping/0/name" GE-Proton11-14
-Key matching is case-insensitive (Steam mixes "Steam" and "steam"). Edit only while Steam is stopped:
-Steam rewrites these files on exit.
-"""
+"""Read and edit Valve's text KeyValues files (.vdf, .acf)."""
+import os
 import re
-import sys
+import shutil
 
 
 def parse(text):
+    """Nested dicts of strings. Escapes are kept as written, so dump() gives them back."""
     tokens = re.findall(r'"((?:[^"\\]|\\.)*)"|([{}])', text)
     root, stack, cur, key = {}, [], None, None
     cur = root
@@ -43,6 +37,9 @@ def dump(d, depth=0):
 
 
 def set_value(path, keypath, value):
+    """Set KEY/PATH/... in a file, creating missing keys. Keys match in any case
+    (Steam mixes "Steam" and "steam"). Edit only while Steam is stopped: it
+    rewrites these files on exit."""
     with open(path, encoding="utf-8") as f:
         data = parse(f.read())
     cur = data
@@ -55,14 +52,10 @@ def set_value(path, keypath, value):
         cur = cur[match]
     last = next((k for k in cur if k.lower() == parts[-1].lower()), parts[-1])
     cur[last] = value
-    with open(path, "w", encoding="utf-8") as f:
+    # Swap the new file in whole: a half-written config.vdf would lose the Steam login.
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(dump(data))
+    shutil.copymode(path, tmp)
+    os.replace(tmp, path)
     print(f"{path}: {keypath} = {value}")
-
-
-def main():
-    set_value(*sys.argv[1:4])
-
-
-if __name__ == "__main__":
-    main()

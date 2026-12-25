@@ -10,6 +10,7 @@ import modal
 import modal.exception
 
 from . import config, screen
+from .errors import SteamboxError
 from .images import build_image
 
 
@@ -30,41 +31,50 @@ def create(gpu: str = config.GPU, restore: bool = False, games: list[str] | None
     if restore:
         image_id = state().get("snapshot_image_id")
         if not image_id:
-            sys.exit("No snapshot saved yet: run `steambox snapshot` after setting things up once.")
+            raise SteamboxError("No snapshot saved yet: run `steambox snapshot` after setting things up once.")
         snapshot = modal.Image.from_id(image_id)
 
     password = secrets.token_urlsafe(12)
     size, source = screen.resolution()
     print(f"Desktop size: {size} ({source})")
     width, height = size.split("x")
-    env = dict(
+    env: dict[str, str | None] = dict(
         config.SANDBOX_ENV,
         STEAMBOX_RESTORE="1" if restore else "0",
         STEAMBOX_RESTORE_GAMES="all" if games is None else " ".join(games),
         SELKIES_MANUAL_WIDTH=width,  # setting both locks Selkies to manual resolution
         SELKIES_MANUAL_HEIGHT=height,
     )
-    with modal.enable_output():
-        sb = modal.Sandbox.create(
-            "bash", f"{config.GUEST_DIR}/prepare.sh",
-            app=get_app(),
-            name=config.SANDBOX_NAME,
-            tags=config.TAGS,
-            image=build_image(),
-            gpu=gpu,
-            region=config.REGION,
-            cpu=config.CPU,
-            memory=config.MEMORY_MB,
-            env=env,
-            secrets=[modal.Secret.from_dict({"CUSTOM_USER": "player", "PASSWORD": password})],
-            volumes={"/data": modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True, version=2)},
-            encrypted_ports=[config.HTTP_PORT],
-            timeout=config.TIMEOUT_S,
-            readiness_probe=modal.Probe.with_tcp(config.HTTP_PORT),
-        )
-    state()["password"] = password
-    if snapshot is not None:
-        restore_steam(sb, snapshot)
+    try:
+        with modal.enable_output():
+            sb = modal.Sandbox.create(
+                "bash", f"{config.GUEST_DIR}/prepare.sh",
+                app=get_app(),
+                name=config.SANDBOX_NAME,
+                tags=config.TAGS,
+                image=build_image(),
+                gpu=gpu,
+                region=config.REGION,
+                cpu=config.CPU,
+                memory=config.MEMORY_MB,
+                env=env,
+                secrets=[modal.Secret.from_dict({"CUSTOM_USER": "player", "PASSWORD": password})],
+                volumes={"/data": modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True, version=2)},
+                encrypted_ports=[config.HTTP_PORT],
+                timeout=config.TIMEOUT_S,
+                readiness_probe=modal.Probe.with_tcp(config.HTTP_PORT),
+            )
+    except modal.exception.AlreadyExistsError:
+        raise SteamboxError("A sandbox is already running: `steambox url` shows it, "
+                            "`steambox down` stops it.") from None
+    try:
+        state()["password"] = password
+        if snapshot is not None:
+            restore_steam(sb, snapshot)
+    except BaseException:  # Ctrl-C too: nobody would know about this sandbox, and it bills until its timeout
+        print("Start-up failed; stopping the sandbox.", file=sys.stderr)
+        sb.terminate()
+        raise
     return sb, password
 
 
@@ -76,7 +86,7 @@ def connect() -> modal.Sandbox:
         pass
     found = list(modal.Sandbox.list(app_id=get_app().app_id, tags=config.TAGS))
     if not found:
-        sys.exit("No sandbox is running: start one with `steambox up`.")
+        raise SteamboxError("No sandbox is running: start one with `steambox up`.")
     return found[0]
 
 
@@ -106,17 +116,19 @@ def restore_steam(sb: modal.Sandbox, snapshot: modal.Image) -> None:
     # prepare.sh creates /tmp/steambox/hold-steam first thing; wait for it so we don't
     # clear restore-pending before prepare.sh has set it.
     for _ in range(120):
-        if run(sb, "test", "-e", "/tmp/steambox/hold-steam", echo=False)[0] == 0:
+        if run(sb, "test", "-e", f"{config.RUN_DIR}/hold-steam", echo=False)[0] == 0:
             break
         time.sleep(1)
+    else:
+        raise SteamboxError("The sandbox started, but prepare.sh didn't.")
     print("Restoring Steam from snapshot...")
     sb.mount_image(config.SNAPSHOT_MOUNT, snapshot)
     code, _ = run(sb, "bash", "-c",
                   f"cp -a {config.SNAPSHOT_MOUNT}/. {config.STEAM_DIR}/ && "
-                  "chown -R 1000:1000 /config/.local && rm -f /tmp/steambox/restore-pending")
+                  f"chown -R 1000:1000 /config/.local && rm -f {config.RUN_DIR}/restore-pending")
     if code != 0:
         print("warning: restore failed; continuing with a fresh Steam install", file=sys.stderr)
-        run(sb, "rm", "-f", "/tmp/steambox/restore-pending", echo=False)
+        run(sb, "rm", "-f", f"{config.RUN_DIR}/restore-pending", echo=False)
 
 
 def snapshot(sb: modal.Sandbox) -> str:
@@ -132,6 +144,11 @@ def snapshot(sb: modal.Sandbox) -> str:
     s["snapshot_image_id"] = image.object_id
     s["snapshot_time"] = time.strftime("%Y-%m-%d %H:%M:%S")
     return image.object_id
+
+
+def is_saving(sb: modal.Sandbox) -> bool:
+    """Whether `steambox save-game` is still writing to the Volume."""
+    return run(sb, "pgrep", "-f", "games.py [s]ave-worker", echo=False)[0] == 0
 
 
 def teardown(sb: modal.Sandbox) -> None:

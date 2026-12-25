@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run mypy
+      - run: uv run shellcheck src/modal_ubuntu_xfce_example/guest/*.sh
+      - run: uv run pytest
+
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libc6-dev libvulkan-dev libx11-dev libxext-dev
+      - name: Build the shims and the Vulkan layer
+        working-directory: src/modal_ubuntu_xfce_example/native
+        run: |
+          gcc -O2 -Wall -shared -fPIC -o /tmp/trapfix.so trapfix.c -ldl
+          gcc -O2 -Wall -shared -fPIC -o /tmp/pipefix.so pipefix.c -ldl
+          gcc -O2 -Wall -o /tmp/reaper64 reaper64.c
+          gcc -O2 -Wall -shared -fPIC -o /tmp/copy_present.so copy_present.c -lX11 -lXext -lpthread

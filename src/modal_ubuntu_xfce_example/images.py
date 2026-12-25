@@ -20,13 +20,25 @@ HERE = Path(__file__).parent
 GUEST = HERE / "guest"
 NATIVE = HERE / "native"
 
-_GE_PROTON = (
-    "mkdir -p /opt/proton && "
-    "URL=$(curl -fsSL https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest "
-    # Releases also ship an aarch64 build; pick <tag>-x86_64.tar.gz.
-    "| python3 -c \"import json,sys; r=json.load(sys.stdin); print([a['browser_download_url'] "
-    "for a in r['assets'] if a['name'].endswith('-x86_64.tar.gz')][0])\") && "
-    "echo \"GE-Proton: $URL\" && curl -fsSL \"$URL\" | tar -xz -C /opt/proton --strip-components=1"
+# Pinned, so a rebuild gives the image that was tested. To update: change these,
+# then start a game (`STEAMBOX_NAME=test uv run steambox up` leaves yours alone).
+# Steam itself can't be pinned: Valve only serves the current client.
+# The base image is 3590ed9a-ls49 (2026-11-19, Selkies 2.2.1). 03b0ec81-ls55
+# (2026-12-24, Selkies 2.3.1) doesn't work here: it has other services and an X
+# server that needs an Xauthority file, so Steam and the tools can't open the display.
+BASE_IMAGE = "lscr.io/linuxserver/steam@sha256:79cf5f7992ca39b62dc5f8969d9cea12502a030b6d6e3bb82eb7d89f5552444d"
+GE_PROTON = "GE-Proton11-19"
+GE_PROTON_SHA256 = "84f8a906b3bf0597489050ddc709f205ba13668debeb412e26c921675b877f9f"
+
+_GE_PROTON_URL = (
+    "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/"
+    f"{GE_PROTON}/{GE_PROTON}-x86_64.tar.gz"
+)
+_INSTALL_GE_PROTON = (
+    f"curl -fsSL --retry 3 -o /tmp/proton.tar.gz {_GE_PROTON_URL} && "
+    f"echo '{GE_PROTON_SHA256}  /tmp/proton.tar.gz' | sha256sum -c - && "
+    "mkdir -p /opt/proton && tar -xzf /tmp/proton.tar.gz -C /opt/proton --strip-components=1 && "
+    "rm /tmp/proton.tar.gz"
 )
 
 _STEAM = config.STEAM_DIR
@@ -34,7 +46,7 @@ _STEAM = config.STEAM_DIR
 
 def build_image() -> modal.Image:
     return (
-        modal.Image.from_registry("lscr.io/linuxserver/steam:latest", add_python="3.12")
+        modal.Image.from_registry(BASE_IMAGE, add_python="3.12")
         .entrypoint([])
         .run_commands(
             "apt-get update && apt-get install -y --no-install-recommends "
@@ -47,21 +59,23 @@ def build_image() -> modal.Image:
             "&& rm -rf /var/lib/apt/lists/*"
         )
         .run_commands(
-            _GE_PROTON,
+            _INSTALL_GE_PROTON,
             # Run Proton directly on the host instead of inside Steam's runtime container.
             "sed -i '/require_tool_appid/d' /opt/proton/toolmanifest.vdf",
             # Steam starts Proton through guest/proton_launch.sh, for every game.
             "sed -i 's#/proton %verb%#/steambox_launch %verb%#' /opt/proton/toolmanifest.vdf && "
             "grep -q '/steambox_launch %verb%' /opt/proton/toolmanifest.vdf",
-            f"printf '#!/bin/sh\\nexec bash {config.GUEST_DIR}/proton_launch.sh \"$@\"\\n' > /opt/proton/steambox_launch && "
+            f"printf '#!/bin/sh\\nexec bash {config.GUEST_DIR}/proton_launch.sh \"$@\"\\n' "
+            "> /opt/proton/steambox_launch && "
             "chmod +x /opt/proton/steambox_launch",
             # Proton writes a lock file into its own folder, so the desktop user (abc) owns it.
             "chown -R 1000:1000 /opt/proton",
         )
         .add_local_file(GUEST / "fetch_steam.py", "/opt/steambox/fetch_steam.py", copy=True)
+        .add_local_file(GUEST / "vdf.py", "/opt/steambox/vdf.py", copy=True)
         .run_commands(
             # The 64-bit Linux client ships in the steam_client_ubuntu12 manifest (steamrt64/).
-            f"python3 /opt/steambox/fetch_steam.py {_STEAM} steam_client_ubuntu12 | tail -3",
+            f"python3 /opt/steambox/fetch_steam.py {_STEAM}",
             f"test -x {_STEAM}/steamrt64/steam",
             f"mkdir -p {_STEAM}/compatibilitytools.d && ln -sfn /opt/proton {_STEAM}/compatibilitytools.d/GE-Proton",
             "chown -R 1000:1000 /config/.local",

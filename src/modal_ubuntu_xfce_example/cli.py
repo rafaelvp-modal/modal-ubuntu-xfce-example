@@ -17,13 +17,16 @@ steambox: run Steam games in a Modal GPU sandbox, streamed to the browser.
   steambox screenshot [OUT.png]   capture the desktop
   steambox logs [SERVICE]         service logs (mini_s6, svc-selkies, steam, prepare...)
   steambox diag                   GPU, X and Vulkan diagnostics
-  steambox down                   flush the Volume and stop the sandbox
+  steambox down [--force]         flush the Volume and stop the sandbox
 """
 import argparse
 import sys
 
+import modal.exception
+
 from . import config
 from . import sandbox as S
+from .errors import SteamboxError
 
 DIAG = r"""
 export DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/xdg-diag && mkdir -p -m 700 "$XDG_RUNTIME_DIR"
@@ -39,19 +42,19 @@ echo; echo "===== copy_present layer ====="; ls -la /opt/copy_present.so /etc/vu
 STATUS = rf"""
 echo "===== processes ====="
 ps -eo pid,pcpu,etime,args | grep -E "[s]teamrt64/steam |[p]roton |common[/\\\\]" | grep -v grep | cut -c1-140
-echo; echo "===== prepare (unpacking saved games) ====="; tail -5 /tmp/steambox/prepare.log 2>/dev/null
-[ -e /tmp/steambox/hold-steam ] && echo "(Steam is waiting for prepare to finish)"
+echo; echo "===== prepare (unpacking saved games) ====="; tail -5 {config.RUN_DIR}/prepare.log 2>/dev/null
+[ -e {config.RUN_DIR}/hold-steam ] && echo "(Steam is waiting for prepare to finish)"
 echo; echo "===== Steam connection ====="; tail -2 {config.STEAM_DIR}/logs/connection_log.txt 2>/dev/null | cut -c1-120
 echo; echo "===== reaper ====="; file {config.STEAM_DIR}/steamrt64/reaper 2>/dev/null | cut -d, -f1
 """
 
 LOGS = {
-    "steam": "/tmp/steambox/steam.log",
-    "prepare": "/tmp/steambox/prepare.log",
-    "save-game": "/tmp/steambox/save-game.log",
-    "present": "/tmp/steambox/present.log",  # copy_present: game fps and per-frame timings
+    "steam": f"{config.RUN_DIR}/steam.log",
+    "prepare": f"{config.RUN_DIR}/prepare.log",
+    "save-game": f"{config.RUN_DIR}/save-game.log",
+    "present": f"{config.RUN_DIR}/present.log",  # copy_present: game fps and per-frame timings
     "steam-console": f"{config.STEAM_DIR}/logs/console-linux.txt",
-    "launch": "/tmp/steambox/launch.log",  # one line per Proton start
+    "launch": f"{config.RUN_DIR}/launch.log",  # one line per Proton start
 }
 
 
@@ -64,12 +67,17 @@ def cmd_up(a):
     print(f"Starting {a.gpu} sandbox{' from snapshot' if a.restore else ''} (first run builds a large image)...")
     sb, password = S.create(gpu=a.gpu, restore=a.restore, games=[] if a.no_games else a.game)
     print(f"Sandbox {sb.object_id}; waiting for the desktop...")
-    sb.wait_until_ready(timeout=600)
+    try:
+        sb.wait_until_ready(timeout=600)
+    except modal.exception.TimeoutError:
+        raise SteamboxError("The desktop didn't come up in 10 minutes. The sandbox is still running: "
+                            "see `steambox logs`, then stop it with `steambox down`.") from None
     print("Desktop is up:")
     print_access(sb, password)
     print("Saved games unpack from the Volume in the background (`steambox status`); Steam starts after that.")
     if not a.restore:
-        print("First time: sign in to Steam in the browser, install a game and play. Then `steambox save-game`\nand `steambox snapshot` keep the game and your login for `steambox up --restore`.")
+        print("First time: sign in to Steam in the browser, install a game and play. Then `steambox save-game`\n"
+              "and `steambox snapshot` keep the game and your login for `steambox up --restore`.")
     print("Stop with `steambox down` (it also stops by itself after the timeout).")
 
 
@@ -126,16 +134,17 @@ def cmd_get(a):
 
 def cmd_screenshot(a):
     sb = S.connect()
-    remote = "/tmp/steambox/screenshot.png"
+    remote = f"{config.RUN_DIR}/screenshot.png"
     code, _ = S.guest(sb, "screenshot.py", remote, str(a.scale))
-    if code == 0:
-        sb.filesystem.copy_to_local(remote, a.out)
-        print(f"saved {a.out}")
+    if code:
+        sys.exit(code)
+    sb.filesystem.copy_to_local(remote, a.out)
+    print(f"saved {a.out}")
 
 
 def cmd_logs(a):
-    path = LOGS.get(a.service, f"/tmp/svc/{a.service}.log")
-    S.run(S.connect(), "tail", "-n", str(a.lines), path)
+    path = LOGS.get(a.service, f"{config.SERVICE_LOG_DIR}/{a.service}.log")
+    sys.exit(S.run(S.connect(), "tail", "-n", str(a.lines), path)[0])
 
 
 def cmd_diag(a):
@@ -144,6 +153,9 @@ def cmd_diag(a):
 
 def cmd_down(a):
     sb = S.connect()
+    if not a.force and S.is_saving(sb):
+        raise SteamboxError("A game is still being saved (`steambox logs save-game`). "
+                            "Wait for it, or lose that save with `steambox down --force`.")
     print(f"Stopping {sb.object_id}...")
     S.teardown(sb)
 
@@ -154,8 +166,9 @@ def app_id(text):
     return text
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog="steambox", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="steambox", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
 
     up = sub.add_parser("up", help="start the sandbox")
@@ -174,9 +187,12 @@ def main(argv=None):
         ("snapshot", cmd_snapshot, "save the Steam folder for --restore"),
         ("restart-steam", cmd_restart_steam, "restart the Steam client"),
         ("diag", cmd_diag, "GPU, X and Vulkan diagnostics"),
-        ("down", cmd_down, "stop the sandbox"),
     ]:
         sub.add_parser(name, help=help_).set_defaults(fn=fn)
+
+    down = sub.add_parser("down", help="stop the sandbox")
+    down.add_argument("--force", action="store_true", help="even while a game is being saved")
+    down.set_defaults(fn=cmd_down)
 
     save = sub.add_parser("save-game", help="save an installed game to the Volume")
     save.add_argument("appid", nargs="?", type=app_id, help="needed if several games are installed")
@@ -214,8 +230,19 @@ def main(argv=None):
     logs.add_argument("-n", "--lines", type=int, default=40)
     logs.set_defaults(fn=cmd_logs)
 
-    a = p.parse_args(argv)
-    a.fn(a)
+    return p
+
+
+def main(argv: list[str] | None = None) -> None:
+    a = build_parser().parse_args(argv)
+    try:
+        a.fn(a)
+    except SteamboxError as e:
+        sys.exit(f"error: {e}")
+    except modal.exception.AuthError as e:
+        sys.exit(f"error: Modal rejected the credentials; run `modal setup`. ({e})")
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 if __name__ == "__main__":

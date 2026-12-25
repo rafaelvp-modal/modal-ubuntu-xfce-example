@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 
-from vdf_set import parse, set_value
+from vdf import parse, set_value
 
 STEAM = Path(os.environ.get("STEAMBOX_STEAM_DIR", "/config/.local/share/Steam"))
 GAMES = Path(os.environ.get("STEAMBOX_GAMES_DIR", "/games"))
@@ -87,7 +87,7 @@ def restore():
         if "all" not in wanted and appid not in wanted:
             continue
         log(f"unpacking {m['name']} ({appid})")
-        if subprocess.run(["tar", "-xf", SAVED / f"{appid}.tar", "-C", GAMES]).returncode:
+        if subprocess.run(["tar", "-xf", SAVED / f"{appid}.tar", "-C", GAMES], check=False).returncode:
             log(f"unpacking {appid} FAILED; install it from Steam")
             shutil.rmtree(GAMES / m["installdir"], ignore_errors=True)
             continue
@@ -162,7 +162,7 @@ def save(appid=None):
         sys.exit(f"Steam is still installing or updating {m['name']}; wait for it to finish.")
     if is_running(m["installdir"]):
         sys.exit(f"{m['name']} is running; quit it first.")
-    lock = open(RUN / f"save-{appid}.lock", "w")
+    lock = open(RUN / f"save-{appid}.lock", "w")  # noqa: SIM115 (the worker inherits it)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
