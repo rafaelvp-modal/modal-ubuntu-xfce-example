@@ -53,6 +53,14 @@ def test_restore_only_unpacks_the_games_asked_for(dirs, monkeypatch):
     assert list(games.installed()) == ["20"]
 
 
+def test_restore_leaves_games_on_the_disk_alone(dirs):
+    install("10", "Ten")
+    games.save_worker("10")
+    (games.GAMES / "Ten/game.exe").write_text("newer")
+    games.restore()
+    assert (games.APPS / "common/Ten/game.exe").read_text() == "newer"
+
+
 def test_restore_drops_manifests_without_files(dirs):
     (games.APPS / "appmanifest_30.acf").write_text(manifest("30", "Gone"))
     games.restore()

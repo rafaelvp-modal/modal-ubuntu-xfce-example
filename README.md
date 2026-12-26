@@ -20,35 +20,48 @@ First time:
 2. Install a game and press Play. GE-Proton is already the default, and games
    need no launch options. The first launch sets up the game's Wine prefix,
    which takes a minute or two.
-3. Leave it: finished installs are saved by themselves, and so is Steam when the
-   sandbox stops for lack of use (next section). Steps 4 and 5 do the same by hand.
-4. `uv run steambox save-game` writes the installed game to the
-   `steambox-games` Volume. With several installed, `steambox games` lists
-   their app IDs: `steambox save-game APPID`. `steambox logs save-game` shows
-   when it's done.
-5. `uv run steambox snapshot` saves the Steam folder (client, login, prefixes)
-   as a Modal Image. It contains your Steam login, so treat it like a
-   credential. Take it after a game has launched once, so it includes the
-   prefix, and while Steam isn't downloading anything.
+3. Stop with `uv run steambox down`, or leave it: it stops by itself.
 
-After that: `uv run steambox up --restore`. It unpacks every saved game before
-Steam starts; `--game APPID` (repeatable) unpacks only that one and
-`--no-games` none. Games that aren't on disk can be installed from Steam as
-usual. Which games work: [docs/other-games.md](docs/other-games.md).
+After that: `uv run steambox up --restore` continues from the last sandbox's
+disk, with its games, Steam login, prefixes and settings. Which games work:
+[docs/other-games.md](docs/other-games.md).
+
+### What is saved
+
+Modal saves the sandbox's whole disk as an Image whenever it ends: `down`, the
+automatic stop, the time limit or a crash (an "exit snapshot", a beta feature
+of Modal). `up --restore` starts from that Image, so nothing is unpacked: files
+are fetched when they're first read, and a game's first loading screens can be
+slower for it. Saving takes minutes when a lot of the disk is new; `up --restore`
+waits for it. The Image contains your Steam login, so treat it like a credential.
+Modal keeps it for 30 days.
+
+Two cases have no exit snapshot: Modal taking the GPU machine away
+(preemption), and hardware failure. For those, and after the 30 days, there are
+older saves, which `up --restore` falls back to by itself:
+
+- Games on the `steambox-games` Volume, as `/data/games/<appid>.tar` with Steam's
+  manifest. Unpacking these takes minutes.
+- `steambox snapshot`, which saves the whole disk at once without ending the
+  sandbox (it restarts Steam) and doesn't expire.
+- The Steam folder on the Volume, from the last automatic stop.
+
+A saved disk has the image it was started from. After a change to `images.py` or
+`native/`, the next `up --restore` starts from the new image and copies Steam and
+the games over from the saved disk, which takes minutes once.
+
+`up` without `--restore` starts fresh, and later restores continue from that one.
+`--game APPID` also unpacks that game from the Volume if it isn't on the disk.
 
 ### Automatic save and stop
 
 `guest/idle.py` runs in the sandbox, so this works with your computer asleep:
 
 - Each game is saved to the Volume once it's completely installed or updated,
-  while no game is running.
+  while no game is running. By hand: `steambox save-game APPID`.
 - After 30 minutes without use, it closes Steam, saves the Steam folder to the
   Volume as `/data/steam/steam.tar` and stops the sandbox. The same happens 15
   minutes before Modal's time limit (`TIMEOUT_S`, 4 hours), even while you play.
-
-`up --restore` uses that save or the last `steambox snapshot`, whichever is newer.
-Like the snapshot, it contains your Steam login, so anyone who can read the
-Volume can read it.
 
 In use means: Steam has unfinished downloads (stalled or paused ones too), a game is being saved, the
 mouse or keyboard moved in the browser, or a game is running with the desktop
@@ -112,11 +125,9 @@ to its window or to fullscreen, but the game launches at the desktop size and
 can't follow a resize while it runs. After moving to another screen, run
 `steambox down` and `steambox up --restore` again.
 
-Games install to local disk (`/games`), which goes away with the sandbox. Saving
-(automatic, or `save-game`) keeps them: as `/data/games/<appid>.tar` on the Volume, with Steam's
-manifest for that build so Steam knows what's installed. Updates are saved the
-same way, once the game isn't running. `STEAMBOX_VOLUME` picks another Volume. `steambox down` doesn't save Steam, and refuses to stop while a
-game is still being saved; `--force` stops anyway and loses that save.
+`STEAMBOX_VOLUME` picks another Volume. `steambox down` refuses to stop while a
+game is still being saved to the Volume; `--force` stops anyway, without closing
+Steam first.
 
 Controllers go through the browser: pair one with your computer, click into the
 stream and press a button. Whatever its make, games see an Xbox 360 controller.

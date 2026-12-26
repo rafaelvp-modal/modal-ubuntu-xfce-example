@@ -8,7 +8,7 @@ steambox: run Steam games in a Modal GPU sandbox, streamed to the browser.
   steambox games                  installed and saved games, with their app IDs
   steambox save-game [APPID]      save an installed game to the Volume for the next sandbox
   steambox force-proton APPID...  run a game's Windows build although it has a Linux build
-  steambox snapshot               save Steam (client, login, prefixes) for `steambox up --restore`
+  steambox snapshot               save the whole disk now (also happens whenever the sandbox ends)
   steambox restart-steam          restart the Steam client
   steambox sh 'CMD'               run a shell command in the sandbox (as root)
   steambox exec -- PROG ARGS...   run a program without a shell
@@ -17,7 +17,7 @@ steambox: run Steam games in a Modal GPU sandbox, streamed to the browser.
   steambox screenshot [OUT.png]   capture the desktop
   steambox logs [SERVICE]         service logs (mini_s6, svc-selkies, steam, prepare...)
   steambox diag                   GPU, X and Vulkan diagnostics
-  steambox down [--force]         flush the Volume and stop the sandbox
+  steambox down [--force]         close Steam, save the disk and stop the sandbox
 """
 import argparse
 import sys
@@ -66,7 +66,10 @@ def print_access(sb, password=None):
 
 
 def cmd_up(a):
-    print(f"Starting {a.gpu} sandbox{' from snapshot' if a.restore else ''} (first run builds a large image)...")
+    print(f"Starting {a.gpu} sandbox{' from the saved disk' if a.restore else ''} (first run builds a large image)...")
+    if not a.restore and S.state().get("last_sandbox"):
+        print("Starting fresh: from now on `--restore` continues from this sandbox, not the previous one.\n"
+              "Games saved on the Volume are unpacked.")
     sb, password = S.create(gpu=a.gpu, restore=a.restore, games=[] if a.no_games else a.game)
     print(f"Sandbox {sb.object_id}; waiting for the desktop...")
     try:
@@ -76,14 +79,13 @@ def cmd_up(a):
                             "see `steambox logs`, then stop it with `steambox down`.") from None
     print("Desktop is up:")
     print_access(sb, password)
-    print("Saved games unpack from the Volume in the background (`steambox status`); Steam starts after that.")
+    print("Steam starts once saved games are in place (`steambox status`).")
     if not a.restore:
-        print("First time: sign in to Steam in the browser, install a game and play. Then `steambox save-game`\n"
-              "and `steambox snapshot` keep the game and your login for `steambox up --restore`.")
+        print("First time: sign in to Steam in the browser, install a game and play. Everything on\n"
+              "the disk is saved when the sandbox ends; `steambox up --restore` continues from there.")
     print("Stop with `steambox down`.")
     if S.idle_minutes():
-        print(f"After {S.idle_minutes():g} minutes without use it saves your games and Steam, then stops by itself;\n"
-              "`steambox up --restore` continues from there.")
+        print(f"After {S.idle_minutes():g} minutes without use it saves everything and stops by itself.")
 
 
 def cmd_url(a):
@@ -106,7 +108,7 @@ def cmd_force_proton(a):
 
 def cmd_snapshot(a):
     image_id = S.snapshot(S.connect())
-    print(f"Saved Steam snapshot {image_id}. Next time: `steambox up --restore`.")
+    print(f"Saved the disk as {image_id}. `steambox up --restore` uses it if the sandbox's end isn't saved.")
 
 
 def cmd_save_game(a):
@@ -161,8 +163,8 @@ def cmd_down(a):
     if not a.force and S.is_saving(sb):
         raise SteamboxError("A game is still being saved (`steambox logs save-game`). "
                             "Wait for it, or lose that save with `steambox down --force`.")
-    print(f"Stopping {sb.object_id}...")
-    S.teardown(sb)
+    print(f"Stopping {sb.object_id} and saving its disk (minutes if a lot is new)...")
+    S.teardown(sb, stop_steam=not a.force)
 
 
 def app_id(text):
@@ -177,19 +179,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     up = sub.add_parser("up", help="start the sandbox")
-    up.add_argument("--restore", action="store_true", help="restore Steam from the last snapshot")
+    up.add_argument("--restore", action="store_true", help="continue from the last sandbox's disk")
     up.add_argument("--gpu", default=config.GPU, help=f"GPU type (default {config.GPU}; needs NVENC)")
     which = up.add_mutually_exclusive_group()
     which.add_argument("--game", action="append", type=app_id, metavar="APPID",
-                       help="unpack only this saved game (repeatable; default: all)")
-    which.add_argument("--no-games", action="store_true", help="don't unpack saved games")
+                       help="unpack this game from the Volume if it isn't on the disk (repeatable)")
+    which.add_argument("--no-games", action="store_true", help="don't unpack games from the Volume")
     up.set_defaults(fn=cmd_up)
 
     for name, fn, help_ in [
         ("url", cmd_url, "print the desktop URL and password"),
         ("status", cmd_status, "show what's running"),
         ("games", cmd_games, "list installed and saved games"),
-        ("snapshot", cmd_snapshot, "save the Steam folder for --restore"),
+        ("snapshot", cmd_snapshot, "save the whole disk now"),
         ("restart-steam", cmd_restart_steam, "restart the Steam client"),
         ("diag", cmd_diag, "GPU, X and Vulkan diagnostics"),
     ]:

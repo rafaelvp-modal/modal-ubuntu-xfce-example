@@ -86,6 +86,10 @@ def restore():
     for appid, m in games.items():
         if "all" not in wanted and appid not in wanted:
             continue
+        here = installed().get(appid)
+        if here and here.get("StateFlags") == FULLY_INSTALLED and (GAMES / here["installdir"]).is_dir():
+            log(f"{m['name']} ({appid}) is already on disk")
+            continue
         log(f"unpacking {m['name']} ({appid})")
         if subprocess.run(["tar", "-xf", SAVED / f"{appid}.tar", "-C", GAMES], check=False).returncode:
             log(f"unpacking {appid} FAILED; install it from Steam")

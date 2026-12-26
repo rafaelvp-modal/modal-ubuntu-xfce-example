@@ -7,7 +7,7 @@ NAME = os.environ.get("STEAMBOX_NAME", "steambox")
 APP_NAME = NAME
 SANDBOX_NAME = NAME
 TAGS = {"project": NAME}
-STATE_DICT = f"{NAME}-state"  # Modal Dict: snapshot image id, desktop password
+STATE_DICT = f"{NAME}-state"  # Modal Dict: last sandbox, saved disk, desktop password
 
 # The GPU needs graphics and an NVENC encoder: L4, A10G, L40S or T4 work.
 # A100, H100 and B200 have no NVENC. Override with STEAMBOX_GPU.
@@ -20,6 +20,8 @@ REGION = None if _REGION.lower() in ("", "any") else _REGION
 CPU = 8
 MEMORY_MB = 32768
 TIMEOUT_S = 4 * 60 * 60
+# Saving the disk takes minutes when a lot of it is new.
+SNAPSHOT_TIMEOUT_S = 30 * 60
 # Save everything and stop after this many minutes without use (guest/idle.py). 0 = never.
 IDLE_MINUTES = os.environ.get("STEAMBOX_IDLE_MINUTES", "30")
 HTTP_PORT = 3000  # linuxserver nginx (plain HTTP); Modal's tunnel adds TLS

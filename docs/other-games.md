@@ -66,6 +66,6 @@ under `src/modal_ubuntu_xfce_example/experiments` up to commit `d1fbc72`.
 
 This version has its own app, Volume (`steambox-games`) and state, so the `aom`
 sandbox, its Volume and its snapshot are untouched, and also not used. Sign in
-once, install Age of Mythology: Retold (1934680) from Steam, then `steambox
-save-game` and `steambox snapshot`. To keep local save games, copy them from
+once, install Age of Mythology: Retold (1934680) from Steam, then stop
+with `steambox down`, which saves everything. To keep local save games, copy them from
 the old prefix first if Steam Cloud doesn't have them.

@@ -3,12 +3,18 @@
 # Volume onto local disk in the background, then hand over to mini_s6, which
 # starts the desktop. The desktop autostart runs steam_start.sh, which waits
 # until /tmp/steambox/hold-steam is gone.
-#   STEAMBOX_RESTORE=1        the host will copy a Steam snapshot in; it removes
+#   STEAMBOX_RESTORE=disk     this is a saved disk: Steam and the games are already there
+#   STEAMBOX_RESTORE=1        the host will copy Steam (and games) in; it removes
 #                             /tmp/steambox/restore-pending when done.
 #   STEAMBOX_RESTORE=volume   unpack the Steam folder idle.py saved on the Volume
 #   STEAMBOX_RESTORE_GAMES    app IDs to unpack, or "all"
 #   STEAMBOX_IDLE_MINUTES     save and stop after this long without use (0: never)
 #   STEAMBOX_TIMEOUT_S        Modal's time limit for the sandbox
+if [ "${STEAMBOX_RESTORE:-0}" = disk ]; then
+  # Leftovers of the sandbox this disk is from: locks, sockets, logs, its environment (and password).
+  find /tmp -mindepth 1 -maxdepth 1 ! -name '.__modal*' -exec rm -rf {} +
+  rm -rf /config/.XDG /run/s6/container_environment /run/dbus/* /run/nginx.pid
+fi
 mkdir -p /tmp/.XDG /tmp/steambox && chown 1000:1000 /tmp/.XDG && chmod 700 /tmp/.XDG && chmod 777 /tmp/steambox
 chown 1000:1000 /data 2>/dev/null
 [ "${STEAMBOX_RESTORE:-0}" = 1 ] && touch /tmp/steambox/restore-pending
@@ -23,7 +29,8 @@ touch /tmp/steambox/hold-steam  # last: the host waits for it before restoring
     tar -xf /data/steam/steam.tar -C /config/.local/share/Steam || echo "$(date +%T) unpacking Steam FAILED; you may have to sign in"
   fi
   python3 /opt/steambox/guest/games.py restore
-  chown -R 1000:1000 /config/.local /games
+  # Only what's wrong: touching a file copies it out of the saved disk.
+  find /config/.local /games ! -user 1000 -exec chown -h 1000:1000 {} +
   rm -f /tmp/steambox/hold-steam
   echo "== $(date +%T) prepare done, Steam may start"
 ) &

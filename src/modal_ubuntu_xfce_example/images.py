@@ -10,6 +10,7 @@ everything Steam games need on gVisor, built at image build time:
 guest/ is added last and not copied into a layer, so editing those scripts
 doesn't trigger a rebuild.
 """
+import hashlib
 from pathlib import Path
 
 import modal
@@ -44,8 +45,21 @@ _INSTALL_GE_PROTON = (
 _STEAM = config.STEAM_DIR
 
 
+def image_version() -> str:
+    """Changes with anything baked into the image. A saved disk has the image it
+    started from, so after a change it can't be used as is."""
+    digest = hashlib.sha256()
+    for path in [Path(__file__), GUEST / "fetch_steam.py", GUEST / "vdf.py", *sorted(NATIVE.iterdir())]:
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+def add_guest(image: modal.Image) -> modal.Image:
+    return image.add_local_dir(GUEST, config.GUEST_DIR)
+
+
 def build_image() -> modal.Image:
-    return (
+    image = (
         modal.Image.from_registry(BASE_IMAGE, add_python="3.12")
         .entrypoint([])
         .run_commands(
@@ -92,5 +106,5 @@ def build_image() -> modal.Image:
             # The desktop session starts Linux Steam (the script waits for prepare.sh).
             f"echo 'bash {config.GUEST_DIR}/steam_start.sh &' > /defaults/autostart",
         )
-        .add_local_dir(GUEST, config.GUEST_DIR)
     )
+    return add_guest(image)

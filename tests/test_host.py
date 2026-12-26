@@ -17,7 +17,11 @@ def fake_modal(monkeypatch):
     monkeypatch.setattr(modal.Sandbox, "create", create)
     monkeypatch.setattr(modal.Image, "from_id", MagicMock())
     monkeypatch.setattr(sandbox, "get_app", MagicMock())
-    monkeypatch.setattr(sandbox, "build_image", MagicMock())
+    monkeypatch.setattr(sandbox, "build_image", MagicMock(return_value="built"))
+    monkeypatch.setattr(sandbox, "add_guest", MagicMock(return_value="saved disk"))
+    monkeypatch.setattr(sandbox, "image_version", lambda: "v1")
+    monkeypatch.setattr(sandbox, "copy_old_disk", MagicMock())
+    monkeypatch.setattr(sandbox, "exit_snapshot", MagicMock(return_value=None))
     monkeypatch.setattr(sandbox, "state", lambda: store)
     monkeypatch.setattr(sandbox, "volume", MagicMock())
     monkeypatch.setattr(sandbox, "auto_saved_at", lambda: 0)
@@ -71,10 +75,73 @@ def test_bad_idle_minutes_are_refused(fake_modal, monkeypatch, value):
     fake_modal.create.assert_not_called()
 
 
+def env_of(fake_modal):
+    kw = fake_modal.create.call_args.kwargs
+    return kw["image"], kw["env"]["STEAMBOX_RESTORE"], kw["env"]["STEAMBOX_RESTORE_GAMES"]
+
+
+def test_restore_continues_from_the_last_sandboxs_disk(fake_modal):
+    sandbox.create()
+    assert fake_modal.store["last_sandbox"] == {"id": "sb-1", "version": "v1"}
+    assert fake_modal.create.call_args.kwargs["experimental_options"] == {"enable_exit_snapshot": True}
+    sandbox.exit_snapshot.return_value = MagicMock(object_id="im-9")
+    sandbox.create(restore=True)
+    assert env_of(fake_modal) == ("saved disk", "disk", "")  # uninstalled games stay uninstalled
+    assert fake_modal.store["disk"]["id"] == "im-9"
+    sandbox.create(restore=True, games=["10"])
+    assert env_of(fake_modal) == ("saved disk", "disk", "10")
+
+
+def test_unsaved_end_falls_back_to_the_disk_before_it_and_the_volume(fake_modal, monkeypatch):
+    fake_modal.store.update(last_sandbox={"id": "sb-0", "version": "v1"},
+                            disk={"id": "im-8", "version": "v1", "taken": 1000})
+    sandbox.create(restore=True)
+    assert env_of(fake_modal) == ("saved disk", "disk", "all")
+    monkeypatch.setattr(sandbox, "auto_saved_at", lambda: 2000)
+    fake_modal.store["last_sandbox"] = {"id": "sb-0", "version": "v1"}
+    fake_modal.store.pop("snapshot_image_id")
+    sandbox.create(restore=True)
+    assert env_of(fake_modal) == ("built", "volume", "all")
+
+
+def test_expired_disk_falls_back_to_the_volume(fake_modal, monkeypatch):
+    monkeypatch.setattr(sandbox, "restore_steam", MagicMock())
+    fake_modal.store["disk"] = {"id": "im-8", "version": "v1", "taken": 1000}
+    fake_modal.create.side_effect = [modal.exception.NotFoundError("gone"), fake_modal.sb]
+    sandbox.create(restore=True)
+    assert env_of(fake_modal) == ("built", "1", "all")
+    assert "disk" not in fake_modal.store
+
+
+def test_disk_of_another_image_version_is_copied(fake_modal):
+    fake_modal.store["last_sandbox"] = {"id": "sb-0", "version": "v0"}
+    sandbox.exit_snapshot.return_value = MagicMock(object_id="im-9")
+    sandbox.create(restore=True)
+    assert env_of(fake_modal) == ("built", "1", "")
+    sandbox.copy_old_disk.assert_called_once()
+
+
 def test_second_up_says_one_is_running(fake_modal):
     fake_modal.create.side_effect = modal.exception.AlreadyExistsError("name taken")
     with pytest.raises(SteamboxError, match="already running"):
         sandbox.create()
+
+
+def test_down_saves_the_disk_of_a_sandbox_that_doesnt_itself(fake_modal, monkeypatch):
+    monkeypatch.setattr(sandbox, "guest", MagicMock())
+    monkeypatch.setattr(sandbox, "run", MagicMock())
+    sb = fake_modal.sb
+    sb.snapshot_filesystem.side_effect = modal.exception.TimeoutError("slow")
+    with pytest.raises(modal.exception.TimeoutError):
+        sandbox.teardown(sb)
+    sb.terminate.assert_not_called()
+    sb.snapshot_filesystem = MagicMock(return_value=MagicMock(object_id="im-5"))
+    sandbox.teardown(sb)
+    assert fake_modal.store["disk"]["version"] == "unknown"
+    sb.terminate.assert_called_once()
+    fake_modal.store["last_sandbox"] = {"id": "sb-1", "version": "v1"}
+    sandbox.teardown(sb)
+    sb.snapshot_filesystem.assert_called_once()
 
 
 @pytest.mark.parametrize("argv, saving, stopped", [
