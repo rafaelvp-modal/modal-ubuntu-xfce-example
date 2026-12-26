@@ -44,6 +44,7 @@ echo "===== processes ====="
 ps -eo pid,pcpu,etime,args | grep -E "[s]teamrt64/steam |[p]roton |common[/\\\\]" | grep -v grep | cut -c1-140
 echo; echo "===== prepare (unpacking saved games) ====="; tail -5 {config.RUN_DIR}/prepare.log 2>/dev/null
 [ -e {config.RUN_DIR}/hold-steam ] && echo "(Steam is waiting for prepare to finish)"
+echo; echo "===== automatic stop ====="; cat {config.RUN_DIR}/idle.status 2>/dev/null || echo "off"
 echo; echo "===== Steam connection ====="; tail -2 {config.STEAM_DIR}/logs/connection_log.txt 2>/dev/null | cut -c1-120
 echo; echo "===== reaper ====="; file {config.STEAM_DIR}/steamrt64/reaper 2>/dev/null | cut -d, -f1
 """
@@ -52,6 +53,7 @@ LOGS = {
     "steam": f"{config.RUN_DIR}/steam.log",
     "prepare": f"{config.RUN_DIR}/prepare.log",
     "save-game": f"{config.RUN_DIR}/save-game.log",
+    "idle": f"{config.RUN_DIR}/idle.log",  # automatic saves and stop
     "present": f"{config.RUN_DIR}/present.log",  # copy_present: game fps and per-frame timings
     "steam-console": f"{config.STEAM_DIR}/logs/console-linux.txt",
     "launch": f"{config.RUN_DIR}/launch.log",  # one line per Proton start
@@ -78,7 +80,10 @@ def cmd_up(a):
     if not a.restore:
         print("First time: sign in to Steam in the browser, install a game and play. Then `steambox save-game`\n"
               "and `steambox snapshot` keep the game and your login for `steambox up --restore`.")
-    print("Stop with `steambox down` (it also stops by itself after the timeout).")
+    print("Stop with `steambox down`.")
+    if S.idle_minutes():
+        print(f"After {S.idle_minutes():g} minutes without use it saves your games and Steam, then stops by itself;\n"
+              "`steambox up --restore` continues from there.")
 
 
 def cmd_url(a):

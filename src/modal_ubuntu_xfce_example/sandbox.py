@@ -23,16 +23,51 @@ def state() -> modal.Dict:
     return modal.Dict.from_name(config.STATE_DICT, create_if_missing=True)
 
 
+def volume() -> modal.Volume:
+    return modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True, version=2)
+
+
+def idle_minutes() -> float:
+    try:
+        minutes = float(config.IDLE_MINUTES)
+    except ValueError:
+        minutes = -1
+    if not 0 <= minutes < float("inf"):
+        raise SteamboxError(f"STEAMBOX_IDLE_MINUTES must be a number of minutes (0 = never), "
+                            f"not {config.IDLE_MINUTES!r}.")
+    return minutes
+
+
+def auto_saved_at() -> float:
+    """When an automatic stop last saved Steam to the Volume; 0 if never."""
+    try:
+        return max((f.mtime for f in volume().listdir("/steam") if f.path.endswith("steam.tar")), default=0)
+    except modal.exception.NotFoundError:
+        return 0
+
+
+def newest_steam() -> modal.Image | None:
+    """The `steambox snapshot` Image to restore, or None if the Volume has a newer automatic save."""
+    s = state()
+    image_id, taken = s.get("snapshot_image_id"), s.get("snapshot_time")
+    snapshot_at = time.mktime(time.strptime(taken, "%Y-%m-%d %H:%M:%S")) if taken else 0
+    saved_at = auto_saved_at()
+    if saved_at and (not image_id or saved_at > snapshot_at):
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(saved_at))
+        print(f"Restoring Steam as of the automatic stop at {when}")
+        return None
+    if not image_id:
+        raise SteamboxError("No snapshot saved yet: run `steambox snapshot` after setting things up once.")
+    return modal.Image.from_id(image_id)
+
+
 def create(gpu: str = config.GPU, restore: bool = False, games: list[str] | None = None) -> tuple[modal.Sandbox, str]:
     """Start the sandbox. With restore=True, copy the last Steam snapshot in
     (Steam client, login, Proton prefixes) before Steam starts. `games` are the
     app IDs to unpack from the Volume: None for all saved games, [] for none."""
-    snapshot = None
-    if restore:
-        image_id = state().get("snapshot_image_id")
-        if not image_id:
-            raise SteamboxError("No snapshot saved yet: run `steambox snapshot` after setting things up once.")
-        snapshot = modal.Image.from_id(image_id)
+    idle = idle_minutes()
+    snapshot = newest_steam() if restore else None
+    restore_from = "0" if not restore else "volume" if snapshot is None else "1"
 
     password = secrets.token_urlsafe(12)
     size, source = screen.resolution()
@@ -40,8 +75,10 @@ def create(gpu: str = config.GPU, restore: bool = False, games: list[str] | None
     width, height = size.split("x")
     env: dict[str, str | None] = dict(
         config.SANDBOX_ENV,
-        STEAMBOX_RESTORE="1" if restore else "0",
+        STEAMBOX_RESTORE=restore_from,
         STEAMBOX_RESTORE_GAMES="all" if games is None else " ".join(games),
+        STEAMBOX_IDLE_MINUTES=f"{idle:g}",
+        STEAMBOX_TIMEOUT_S=str(config.TIMEOUT_S),
         SELKIES_MANUAL_WIDTH=width,  # setting both locks Selkies to manual resolution
         SELKIES_MANUAL_HEIGHT=height,
     )
@@ -59,7 +96,7 @@ def create(gpu: str = config.GPU, restore: bool = False, games: list[str] | None
                 memory=config.MEMORY_MB,
                 env=env,
                 secrets=[modal.Secret.from_dict({"CUSTOM_USER": "player", "PASSWORD": password})],
-                volumes={"/data": modal.Volume.from_name(config.VOLUME_NAME, create_if_missing=True, version=2)},
+                volumes={"/data": volume()},
                 encrypted_ports=[config.HTTP_PORT],
                 timeout=config.TIMEOUT_S,
                 readiness_probe=modal.Probe.with_tcp(config.HTTP_PORT),

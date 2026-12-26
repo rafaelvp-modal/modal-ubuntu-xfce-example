@@ -19,6 +19,8 @@ def fake_modal(monkeypatch):
     monkeypatch.setattr(sandbox, "get_app", MagicMock())
     monkeypatch.setattr(sandbox, "build_image", MagicMock())
     monkeypatch.setattr(sandbox, "state", lambda: store)
+    monkeypatch.setattr(sandbox, "volume", MagicMock())
+    monkeypatch.setattr(sandbox, "auto_saved_at", lambda: 0)
     monkeypatch.setattr(config, "RESOLUTION", "1280x720")
     return SimpleNamespace(sb=sb, create=create, store=store)
 
@@ -42,6 +44,31 @@ def test_failed_start_doesnt_leave_a_gpu_running(fake_modal, monkeypatch, error)
     with pytest.raises(error):
         sandbox.create(restore=True)
     fake_modal.sb.terminate.assert_called_once()
+
+
+@pytest.mark.parametrize("taken, saved_at, source", [
+    ("2026-01-02 00:00:00", 0, "1"),
+    ("2026-01-02 00:00:00", 1e9, "1"),  # the automatic save is older
+    ("2026-01-02 00:00:00", 2e9, "volume"),
+    (None, 2e9, "volume"),
+])
+def test_restore_uses_the_newest_steam(fake_modal, monkeypatch, taken, saved_at, source):
+    monkeypatch.setattr(sandbox, "restore_steam", MagicMock())
+    monkeypatch.setattr(sandbox, "auto_saved_at", lambda: saved_at)
+    fake_modal.store.clear()
+    if taken:
+        fake_modal.store.update(snapshot_image_id="im-1", snapshot_time=taken)
+    sandbox.create(restore=True)
+    assert fake_modal.create.call_args.kwargs["env"]["STEAMBOX_RESTORE"] == source
+    assert sandbox.restore_steam.called == (source == "1")
+
+
+@pytest.mark.parametrize("value", ["soon", "-1", "nan", "inf"])
+def test_bad_idle_minutes_are_refused(fake_modal, monkeypatch, value):
+    monkeypatch.setattr(config, "IDLE_MINUTES", value)
+    with pytest.raises(SteamboxError, match="STEAMBOX_IDLE_MINUTES"):
+        sandbox.create()
+    fake_modal.create.assert_not_called()
 
 
 def test_second_up_says_one_is_running(fake_modal):

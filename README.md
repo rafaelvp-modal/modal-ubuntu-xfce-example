@@ -20,11 +20,13 @@ First time:
 2. Install a game and press Play. GE-Proton is already the default, and games
    need no launch options. The first launch sets up the game's Wine prefix,
    which takes a minute or two.
-3. `uv run steambox save-game` writes the installed game to the
+3. Leave it: finished installs are saved by themselves, and so is Steam when the
+   sandbox stops for lack of use (next section). Steps 4 and 5 do the same by hand.
+4. `uv run steambox save-game` writes the installed game to the
    `steambox-games` Volume. With several installed, `steambox games` lists
    their app IDs: `steambox save-game APPID`. `steambox logs save-game` shows
    when it's done.
-4. `uv run steambox snapshot` saves the Steam folder (client, login, prefixes)
+5. `uv run steambox snapshot` saves the Steam folder (client, login, prefixes)
    as a Modal Image. It contains your Steam login, so treat it like a
    credential. Take it after a game has launched once, so it includes the
    prefix, and while Steam isn't downloading anything.
@@ -34,8 +36,34 @@ Steam starts; `--game APPID` (repeatable) unpacks only that one and
 `--no-games` none. Games that aren't on disk can be installed from Steam as
 usual. Which games work: [docs/other-games.md](docs/other-games.md).
 
+### Automatic save and stop
+
+`guest/idle.py` runs in the sandbox, so this works with your computer asleep:
+
+- Each game is saved to the Volume once it's completely installed or updated,
+  while no game is running.
+- After 30 minutes without use, it closes Steam, saves the Steam folder to the
+  Volume as `/data/steam/steam.tar` and stops the sandbox. The same happens 15
+  minutes before Modal's time limit (`TIMEOUT_S`, 4 hours), even while you play.
+
+`up --restore` uses that save or the last `steambox snapshot`, whichever is newer.
+Like the snapshot, it contains your Steam login, so anyone who can read the
+Volume can read it.
+
+In use means: Steam has unfinished downloads (stalled or paused ones too), a game is being saved, the
+mouse or keyboard moved in the browser, or a game is running with the desktop
+open in a browser. So close the tab when you're done: with a game left running
+in an open tab, only the time limit stops the sandbox (a controller can't be
+told from nobody playing). With the tab closed, a running game is closed after
+the 30 minutes, and progress it hasn't saved is lost. Unfinished downloads
+aren't kept.
+
+`STEAMBOX_IDLE_MINUTES=60 uv run steambox up` changes the time and `0` turns all of
+this off. `steambox status` shows the countdown, `steambox logs idle` what it did; the log
+of the last automatic stop stays on the Volume as `/data/steam/last-shutdown.log`.
+
 Other commands: `steambox url`, `steambox sh 'CMD'`, `steambox exec -- PROG ARGS`,
-`steambox put/get`, `steambox screenshot`, `steambox logs [steam|prepare|save-game|launch|present|svc-...]`,
+`steambox put/get`, `steambox screenshot`, `steambox logs [steam|prepare|save-game|idle|launch|present|svc-...]`,
 `steambox diag`, `steambox down`. `STEAMBOX_GPU=L4 uv run steambox up` picks another GPU
 (it needs NVENC: not A100/H100/B200).
 
@@ -84,11 +112,10 @@ to its window or to fullscreen, but the game launches at the desktop size and
 can't follow a resize while it runs. After moving to another screen, run
 `steambox down` and `steambox up --restore` again.
 
-Games install to local disk (`/games`), which goes away with the sandbox. Only
-`save-game` keeps them: as `/data/games/<appid>.tar` on the Volume, with Steam's
-manifest for that build so Steam knows what's installed. The same goes for
-updates: after Steam updates a game, quit it and run `steambox save-game`
-again. `STEAMBOX_VOLUME` picks another Volume. `steambox down` refuses to stop while a
+Games install to local disk (`/games`), which goes away with the sandbox. Saving
+(automatic, or `save-game`) keeps them: as `/data/games/<appid>.tar` on the Volume, with Steam's
+manifest for that build so Steam knows what's installed. Updates are saved the
+same way, once the game isn't running. `STEAMBOX_VOLUME` picks another Volume. `steambox down` doesn't save Steam, and refuses to stop while a
 game is still being saved; `--force` stops anyway and loses that save.
 
 Controllers go through the browser: pair one with your computer, click into the

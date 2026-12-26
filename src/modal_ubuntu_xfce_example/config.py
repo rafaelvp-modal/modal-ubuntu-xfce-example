@@ -20,9 +20,12 @@ REGION = None if _REGION.lower() in ("", "any") else _REGION
 CPU = 8
 MEMORY_MB = 32768
 TIMEOUT_S = 4 * 60 * 60
+# Save everything and stop after this many minutes without use (guest/idle.py). 0 = never.
+IDLE_MINUTES = os.environ.get("STEAMBOX_IDLE_MINUTES", "30")
 HTTP_PORT = 3000  # linuxserver nginx (plain HTTP); Modal's tunnel adds TLS
 
-# Volume with the saved games (guest/games.py): /data/games/<appid>.tar and .acf.
+# Volume with the saved games (guest/games.py): /data/games/<appid>.tar and .acf,
+# and the Steam folder saved by an automatic stop (guest/idle.py): /data/steam/steam.tar.
 VOLUME_NAME = os.environ.get("STEAMBOX_VOLUME", f"{NAME}-games")
 
 # Paths inside the sandbox.
