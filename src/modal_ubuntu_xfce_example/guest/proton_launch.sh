@@ -28,7 +28,9 @@ if [ "$1" = waitforexitandrun ] && is_32bit "$2"; then
   exit 1
 fi
 
-export LD_PRELOAD="/opt/trapfix.so:/opt/pipefix.so${LD_PRELOAD:+:$LD_PRELOAD}"  # gVisor kernel gaps
+SHIMS=$(bash "$(dirname "$0")/shims.sh")
+INHERITED="${LD_PRELOAD//\/opt\/trapfix.so:/}"  # Steam's own; shims.sh decides about trapfix
+export LD_PRELOAD="$SHIMS${INHERITED:+:$INHERITED}"
 export PROTON_NO_FSYNC="${PROTON_NO_FSYNC:-1}"    # no futex_waitv in gVisor
 export PROTON_NO_ESYNC="${PROTON_NO_ESYNC:-1}"
 export PROTON_USE_XALIA="${PROTON_USE_XALIA:-0}"  # accessibility helper, not needed

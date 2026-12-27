@@ -25,17 +25,19 @@ LOG=$S/logs/connection_log.txt
 START_LINES=$({ wc -l < "$LOG"; } 2>/dev/null || echo 0)
 
 # pipefix: gVisor rejects packet-mode pipes, which Steam needs.
-# trapfix and the Proton settings are set for all of Steam, not only in the
-# game's launch options: Steam also runs Proton itself (prefix creation and
-# install scripts before the first launch), and without trapfix that spins
-# forever in syswow64 rundll32. trapfix only turns on SUD emulation in Wine
-# processes; elsewhere it just fills in the trap fields of fault signals.
+# trapfix (gVisor only, see shims.sh) and the Proton settings are set for all of
+# Steam, not only in the game's launch options: Steam also runs Proton itself
+# (prefix creation and install scripts before the first launch), and on gVisor
+# that spins forever in syswow64 rundll32 without trapfix. trapfix only turns on
+# SUD emulation in Wine processes; elsewhere it just fills in the trap fields of
+# fault signals.
 # The Selkies libraries show the browser's controllers as /dev/input devices, to
 # Steam and to the games it starts. They look for Selkies' sockets in
 # XDG_RUNTIME_DIR, which is a different folder for Steam, so name it.
+SHIMS=$(bash "$(dirname "$0")/shims.sh")
 PADS=/usr/lib/selkies_input_interposer.so:/opt/lib/libudev.so.1.0.0-fake
 setsid bash -c "$(declare -f as_abc); as_abc env HOME=/config USER=abc DISPLAY=:1 XDG_RUNTIME_DIR=/tmp/.XDG \
-  LD_PRELOAD=/opt/trapfix.so:/opt/pipefix.so:$PADS SELKIES_JS_SOCKET_PATH=/config/.XDG PROTON_USE_XALIA=0 PROTON_NO_FSYNC=1 bash -c 'cd $S && unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH &&
+  LD_PRELOAD=$SHIMS:$PADS SELKIES_JS_SOCKET_PATH=/config/.XDG PROTON_USE_XALIA=0 PROTON_NO_FSYNC=1 bash -c 'cd $S && unset STEAM_RUNTIME STEAM_RUNTIME_LIBRARY_PATH &&
   exec ./steamrt64/steam -no-cef-sandbox -cef-disable-gpu -cef-disable-gpu-compositing'" \
   > /tmp/steambox/steam.log 2>&1 < /dev/null &
 

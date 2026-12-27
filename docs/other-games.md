@@ -15,8 +15,7 @@ layer and a virtual desktop the size of the screen.
 Also check the game on ProtonDB, and its size: the GPU is an A10G (24 GB) by
 default, with 8 CPUs and 32 GB of memory.
 
-What was tried: Age of Mythology: Retold (D3D12) was played on the AoM-only
-version of this setup. On the general version, HoloCure (2420510)
+What was tried: Age of Mythology: Retold (D3D12) runs at 60 fps at 2576x1080. On the general version, HoloCure (2420510)
 starts and holds 60 fps with no settings; D3D11, D3D9 and OpenGL were also
 checked with small 64-bit test programs. Alan Wake (108710) is 32-bit and
 doesn't run.
@@ -50,6 +49,11 @@ preloaded shim can't fix that: only the kernel can create the descriptor.
 Modal's VM runtime has a real kernel where `modify_ldt` works, but it rejects
 GPUs ("GPUs are not supported with the VM runtime", December 2026). If either
 changes, 32-bit games are worth another try.
+
+On 27 December 2026 a GPU sandbox did run on a VM with a real kernel (Linux
+7.3.4) without asking for it. `guest/shims.sh` checks for that and leaves out
+`trapfix`, which kills Wine there. 32-bit games haven't been tried on it, and
+the launcher still refuses them.
 
 ## What didn't work
 
