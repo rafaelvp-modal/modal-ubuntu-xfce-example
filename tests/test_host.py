@@ -121,10 +121,27 @@ def test_disk_of_another_image_version_is_copied(fake_modal):
     sandbox.copy_old_disk.assert_called_once()
 
 
-def test_second_up_says_one_is_running(fake_modal):
+def test_second_up_says_one_is_running(fake_modal, monkeypatch):
+    monkeypatch.setattr(modal.Sandbox, "from_name", MagicMock())
     fake_modal.create.side_effect = modal.exception.AlreadyExistsError("name taken")
     with pytest.raises(SteamboxError, match="already running"):
         sandbox.create()
+
+
+@pytest.mark.parametrize("argv", [["status"], ["down"], ["get", "/a", "b"], ["up"]])
+def test_a_sandbox_shutting_down_is_explained(fake_modal, monkeypatch, argv):
+    fake_modal.create.side_effect = modal.exception.AlreadyExistsError("name taken")
+    fake_modal.sb.exec.side_effect = modal.exception.ConflictError("already finished")
+    monkeypatch.setattr(modal.Sandbox, "from_name", MagicMock(return_value=fake_modal.sb))
+    with pytest.raises(SystemExit, match=r"shutting down.*up --restore"):
+        cli.main(argv)
+
+
+def test_a_sandbox_ending_during_a_command_is_explained(monkeypatch):
+    monkeypatch.setattr(sandbox, "connect", MagicMock())
+    monkeypatch.setattr(sandbox, "run", MagicMock(side_effect=modal.exception.ConflictError("shutting down")))
+    with pytest.raises(SystemExit, match="up --restore"):
+        cli.main(["status"])
 
 
 def test_down_saves_the_disk_of_a_sandbox_that_doesnt_itself(fake_modal, monkeypatch):

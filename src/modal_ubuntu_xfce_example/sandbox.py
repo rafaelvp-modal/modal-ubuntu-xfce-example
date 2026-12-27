@@ -171,6 +171,7 @@ def start(gpu: str, restore: bool, games: list[str] | None) -> tuple[modal.Sandb
                 readiness_probe=modal.Probe.with_tcp(config.HTTP_PORT),
             )
     except modal.exception.AlreadyExistsError:
+        connect()  # says so if it's shutting down
         raise SteamboxError(ALREADY_RUNNING) from None
     try:
         state()["password"] = password
@@ -187,9 +188,12 @@ def start(gpu: str, restore: bool, games: list[str] | None) -> tuple[modal.Sandb
 
 
 def connect() -> modal.Sandbox:
-    """Find the running sandbox."""
+    """Find the running sandbox. Raises ConflictError if it's shutting down: it
+    keeps its name until its disk is saved."""
     try:
-        return modal.Sandbox.from_name(config.APP_NAME, config.SANDBOX_NAME)
+        sb = modal.Sandbox.from_name(config.APP_NAME, config.SANDBOX_NAME)
+        sb.exec("true")  # fails if it's shutting down; tunnels and file copies don't say so
+        return sb
     except modal.exception.NotFoundError:
         pass
     found = list(modal.Sandbox.list(app_id=get_app().app_id, tags=config.TAGS))

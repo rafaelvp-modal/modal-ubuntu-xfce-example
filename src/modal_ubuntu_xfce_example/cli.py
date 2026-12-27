@@ -246,6 +246,9 @@ def main(argv: list[str] | None = None) -> None:
         a.fn(a)
     except SteamboxError as e:
         sys.exit(f"error: {e}")
+    except modal.exception.ConflictError as e:
+        sys.exit("error: The sandbox has stopped or is shutting down. Saving its disk can take minutes; "
+                 f"`steambox up --restore` waits for that and continues from it. ({e})")
     except modal.exception.AuthError as e:
         sys.exit(f"error: Modal rejected the credentials; run `modal setup`. ({e})")
     except KeyboardInterrupt:
